@@ -10,10 +10,10 @@
   feeds:
     - https://feeds.bbci.co.uk/news/world/rss.xml
     - https://www.cbc.ca/webfeed/rss/rss-world
-- name: tech
-  instruction: "Anything notable for someone starting a career in software: AI, hiring, tools."
+- name: science
+  instruction: "Notable science and technology news: discoveries, health, tools that change daily life."
   daily_at: "04:00"
   enabled: false
   feeds:
     - https://www.cbc.ca/webfeed/rss/rss-technology
-    - https://hnrss.org/frontpage?points=300
+    - https://feeds.bbci.co.uk/news/science_and_environment/rss.xml

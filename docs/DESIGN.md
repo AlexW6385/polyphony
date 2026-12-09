@@ -6,7 +6,7 @@
 
 v2 turns Polyphony from the voices of one mind into a **group's meeting room**, and makes the
 room run like one: functional roles, votes that do not stop the talk, and several open at once.
-The voices of one mind remain as a room (`rooms/mind`); the default room is `rooms/team`.
+The voices of one mind remain as a room (`rooms/mind`); the default room is `rooms/group`.
 
 **The scene.** A group meets. Each voice is a member: its own background, stakes, way of
 deciding and temperament, but it belongs to the group and lives with what the group decides.
@@ -36,18 +36,17 @@ what a report holds) is engine text shared by every room; the character is the r
 room can have a cautious or a brisk secretary without touching the engine. Like the frame it is
 read from the room on every call and is not editable from the page.
 
-**The default room** (`rooms/team`) is nine agents: the secretary, the investigator and seven
-members of a small software company (backend, sales, design, money, a junior developer, a
-co-founder, people and operations). Each member's text states what it knows and where it is out
-of its depth, so the first round of a vote has something to weigh; how it decides, how it uses
-the investigator and how it feels about votes, so the motion and the task queue are exercised
-by character rather than by rule; and a blind spot, so no member is right about everything.
-Each member is named for what it cares about (reliability, customers, users, money, delivery,
-strategy, people), so a vote's weights read as the question's shape: a pricing question leans
-on money and customers, an outage on reliability. They pull in pairs: customers (move fast)
-against reliability and money (evidence, downside), users (test first) against customers,
-strategy (three years) against delivery (the next two weeks), people (fairness) against the
-urge to vote.
+**The default room** (`rooms/group`) is eleven agents: the secretary, the investigator and nine
+members of a general-purpose group that can take on any matter or event. Each member looks after
+one side of the group's life and is named for it: life, discipline, safety, tech, knowledge,
+money, people, culture, future. That is a concern, not authority, so a vote's weights read as
+the question's shape: a flood leans on safety and life, a quarrel on people and discipline, a
+purchase on money and tech. Each member's text states what it knows and where it is out of its
+depth, so the first round of a vote has something to weigh; how it decides, how it uses the
+investigator and how it feels about votes, so the motion and the task queue are exercised by
+character rather than by rule; and a blind spot, so no member is right about everything. They
+pull in pairs: safety against culture, discipline against people, future against life, tech
+(test it) against knowledge (look it up), money against culture.
 
 **Participation is two-stage.** Stage one is the listen, a cheap model deciding speak or not
 (plus `want_vote` and `ask`); stage two, the speak model, runs only on a yes. In real use 16% of

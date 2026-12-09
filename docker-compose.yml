@@ -7,7 +7,7 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://polyphony:polyphony@postgres:5432/polyphony
       REDIS_URL: redis://redis:6379/0
-      ROOM_DIR: /app/rooms/team
+      ROOM_DIR: /app/rooms/group
       STATIC_DIR: /app/static
       HOST: 0.0.0.0                       # inside the container only; see ports
       MCP_FETCH_COMMAND: mcp-server-fetch # installed in the image

@@ -368,7 +368,7 @@ def test_role_character_from_room(tmp_path):
     assert "<character>\nNo stake in any outcome.\n</character>" in system
     assert system.index("<character>") < system.index(prompts.SECRETARY_WHEN["quiet"].strip())
     assert "<character>" not in prompts.investigator_system(Frame(text="A room."))
-    # The default room ships both roles and seven members.
-    team = ROOT / "rooms" / "team"
-    assert role_text(team / "secretary.md") and role_text(team / "investigator.md")
-    assert len(list((team / "voices").glob("*/voice.md"))) == 7
+    # The default room ships both roles and nine members.
+    room = ROOT / "rooms" / "group"
+    assert role_text(room / "secretary.md") and role_text(room / "investigator.md")
+    assert len(list((room / "voices").glob("*/voice.md"))) == 9

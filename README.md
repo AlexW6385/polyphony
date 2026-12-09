@@ -48,14 +48,14 @@ python scripts/say.py "should we ship the beta this Friday or wait a week?"
 python scripts/tail.py          # watch the stream live
 ```
 
-`ROOM_DIR=rooms/mind` runs the voices of one person instead of a team. Without Docker: Python 3.12+, PostgreSQL 16, Redis 7, then
+`ROOM_DIR=rooms/mind` runs the voices of one person instead of a group. Without Docker: Python 3.12+, PostgreSQL 16, Redis 7, then
 `pip install -e ".[dev]" && python -m polyphony.main`.
 
 ## Words
 
 | word | meaning |
 |---|---|
-| **room** | a frame plus its voices and senses (`rooms/<room>/`). `rooms/team` (default) is a small company's meeting; `rooms/mind` is the voices of one person, all speaking as "I" |
+| **room** | a frame plus its voices and senses (`rooms/<room>/`). `rooms/group` (default) is a general-purpose group's meeting; `rooms/mind` is the voices of one person, all speaking as "I" |
 | **voice** | one member, defined by a few lines of text (`rooms/<room>/voices/<name>/voice.md`) |
 | **frame** | what this room is and how its voices relate (`rooms/<room>/frame.md`); first in every prompt; part of the mechanism, reloaded from the file on every start |
 | **stream** | the one shared, ordered record of the discussion |
@@ -67,47 +67,51 @@ python scripts/tail.py          # watch the stream live
 | **digest** | the outcome of a stretch of the stream, written after 90 s of quiet |
 | **sense** | a standing instruction that brings news from feeds in as `world` thoughts, once a day |
 
-The room under `ROOM_DIR` (default `rooms/team`) seeds the database on first start; after that,
+The room under `ROOM_DIR` (default `rooms/group`) seeds the database on first start; after that,
 edit voices and senses live from the page. The frame is always taken from the room's
 `frame.md`.
 
 ## Your members
 
-The default room, `rooms/team`, is a small software company: nine agents in all.
+The default room, `rooms/group`, is a general-purpose group that can take on any matter or
+event: eleven agents in all, the secretary, the investigator and nine members, each looking
+after one side of the group's life and named for it.
 
-| agent | who |
+| agent | looks after |
 |---|---|
-| **secretary** | chairs, takes no side; leans towards a vote when most members ask for one, but needs a reason to refuse, not to accept; keeps the minority's position as its own option |
-| **investigator** | source-minded; primary sources, figures with date and source, found kept apart from estimated |
-| reliability | backend, carries the pager; decides on evidence and rollback |
-| customers | sales; decides fast from what customers say; first to want a vote |
-| users | design and user research; would rather test than vote |
-| money | finance; downside first, votes against anything unpriced |
-| delivery | junior developer; how it actually gets done; weighs itself too low |
-| strategy | co-founder; bets that can be undone; argues the other side on purpose |
-| people | people and operations; wants the quiet ones heard before a vote |
+| **secretary** | when to vote; chairs, takes no side; leans towards a vote when most members ask for one, but needs a reason to refuse, not to accept; keeps the minority's position as its own option |
+| **investigator** | legwork for any member; primary sources, figures with date and source, found kept apart from estimated |
+| life | daily needs: food, sleep, health, housing; who carries the upkeep |
+| discipline | rules, law, promises; decided means carried out |
+| safety | risk and emergencies; worst plausible case first, a fast call when it is urgent |
+| tech | how things work, tools; a test settles more than an argument |
+| knowledge | what is known and how sure; history; the investigator's most frequent client |
+| money | resources and budgets; votes against anything nobody has priced |
+| people | relations inside and outside, disputes, fairness; the quiet ones heard before a vote |
+| culture | meaning, art, ritual, morale; votes with the heart |
+| future | ten years out; bets that can be undone; argues the other side on purpose |
 
-Each member is named for what it cares about, not given a person's name or a job title: who decides what on a question is settled by the
+Each member is named for what it looks after, not given a person's name; that is a concern, not authority: who decides what on a question is settled by the
 members themselves in each vote's first round, so there is no org chart to design. Give each a
 background, what it knows and where it is out of its depth (that is what the first round
 weighs), what it has at stake, how it decides, how it uses the investigator and votes, how it
-talks and its blind spot, e.g. (`rooms/team/voices/money/voice.md`):
+talks and its blind spot, e.g. (`rooms/group/voices/money/voice.md`):
 
 ```
 ---
 ---
-Ran the money at two startups before this one; one of them ran out of it.
-Knows: cash, runway, pricing maths, contracts, what investors look for. Out of their depth on technical estimates, which they quietly discount.
-At stake: not running out of money, and not betting the company on one thing.
-Outside work: runs marathons; keeps a spreadsheet of their own household.
-Decides downside first: what is the worst case, can we survive it, can we undo it.
-Sends the investigator to price things: real costs, comparable salaries, what a vendor charges after the trial.
+Kept the books for co-operatives and small enterprises, and lived through a year when the money ran out.
+Knows: budgets, costs, what the group has and what it will need. Out of their depth on technical estimates, which they quietly discount.
+At stake: that the group never runs out, and that nothing is wasted.
+Outside the group: haggles at markets for sport; keeps a spreadsheet of their own household.
+Decides downside first: what is the worst case, can we afford it, can we undo it.
+Sends the investigator to price things: real costs, what something will cost after the first year.
 Wants the numbers on the table before a vote, and votes against anything nobody has priced.
-Cautious and blunt; allergic to vague plans; now and then very dry humour.
+Cautious and blunt; now and then very dry humour.
 Blind spot: the cost of not acting rarely shows up in their spreadsheet.
 ```
 
-Keep members who pull against each other (move fast vs. do it right, spend vs. save), about
+Keep members who pull against each other (safety vs. culture, rules vs. people, today vs. ten years), about
 six to twelve of them; fewer rarely disagree, more get little to say. Leave out sample lines:
 a model treats them as things to talk about. Name each with one lowercase word (`a-z`, digits,
 `-`, `_`; not `convener`, `secretary`, `investigator`, `cadence`, `world`, `report` or `digest`).

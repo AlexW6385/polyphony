@@ -30,8 +30,8 @@ class Settings(BaseSettings):
     namespace: str = "polyphony"  # prefix of every Redis key; isolates eval runs
 
     # The room the database is seeded from: its frame (every start), voices and senses (first
-    # start). rooms/team is a group's meeting room; rooms/mind the voices of one person.
-    room_dir: Path = Field(ROOT / "rooms" / "team",
+    # start). rooms/group is a group's meeting room; rooms/mind the voices of one person.
+    room_dir: Path = Field(ROOT / "rooms" / "group",
                            validation_alias=AliasChoices("room_dir", "mind_dir"))
 
     # listen: hot path, every new thought for every voice, and the cadence rounds.
