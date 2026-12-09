@@ -42,9 +42,12 @@ co-founder, people and operations). Each member's text states what it knows and 
 of its depth, so the first round of a vote has something to weigh; how it decides, how it uses
 the investigator and how it feels about votes, so the motion and the task queue are exercised
 by character rather than by rule; and a blind spot, so no member is right about everything.
-The members pull in pairs: leo (move fast) against maya and tom (evidence, downside), ines (test
-first) against leo, raj (three years) against aya (the next two weeks), noor (fairness) against
-the urge to vote.
+Each member is named for what it cares about (reliability, customers, users, money, delivery,
+strategy, people), so a vote's weights read as the question's shape: a pricing question leans
+on money and customers, an outage on reliability. They pull in pairs: customers (move fast)
+against reliability and money (evidence, downside), users (test first) against customers,
+strategy (three years) against delivery (the next two weeks), people (fairness) against the
+urge to vote.
 
 **Participation is two-stage.** Stage one is the listen, a cheap model deciding speak or not
 (plus `want_vote` and `ask`); stage two, the speak model, runs only on a yes. In real use 16% of
