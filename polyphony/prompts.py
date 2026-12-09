@@ -50,8 +50,11 @@ happening now, and not lines to reuse.
 </voice>"""
 
 
-def _compose(frame: Frame, engine: str, details: str | None = None) -> str:
+def _compose(frame: Frame, engine: str, details: str | None = None,
+             character: str | None = None) -> str:
     parts = [_frame_block(frame), engine.strip()]
+    if character:
+        parts.append(f"Who you are in this room:\n\n<character>\n{character.strip()}\n</character>")
     if details:
         parts.append(details.strip())
     return "\n\n".join(parts)
@@ -375,8 +378,8 @@ def open_votes_block(open_votes: list[dict[str, Any]], want: int = 0, voices: in
     return "\n".join(lines)
 
 
-def secretary_system(frame: Frame, when: str) -> str:
-    return _compose(frame, SECRETARY_ENGINE, SECRETARY_WHEN[when])
+def secretary_system(frame: Frame, when: str, character: str | None = None) -> str:
+    return _compose(frame, SECRETARY_ENGINE, SECRETARY_WHEN[when], character)
 
 
 # --------------------------------------------------------------------------- investigator
@@ -390,8 +393,8 @@ when you could not find out, rather than guessing. No opinions on what to decide
 Write in the language of the stream."""
 
 
-def investigator_system(frame: Frame) -> str:
-    return _compose(frame, INVESTIGATOR_ENGINE)
+def investigator_system(frame: Frame, character: str | None = None) -> str:
+    return _compose(frame, INVESTIGATOR_ENGINE, character=character)
 
 
 def investigation_block(requested_by: str, request: str) -> str:

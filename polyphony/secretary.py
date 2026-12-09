@@ -29,7 +29,7 @@ from . import cadence_graph, jev, llm, prompts
 from .cadence import create_cadence, get_cadence, open_cadences
 from .config import Settings
 from .digest import quiet_for
-from .frame import get_frame
+from .frame import get_frame, role_text
 from .stream import Stream
 from .voice import load_voice_specs
 
@@ -126,7 +126,8 @@ class Secretary:
         want, voices = await self.support()
         user = prompts.render(recent, [], {}, [], None, tz=self.settings.timezone,
                               extra=prompts.open_votes_block(open_votes, want, voices))
-        reply = await llm.complete_json(self.settings.speak_tier, prompts.secretary_system(frame, when),
+        reply = await llm.complete_json(self.settings.speak_tier, prompts.secretary_system(
+                                            frame, when, role_text(self.settings.role_file("secretary"))),
                                         user, schema=prompts.SECRETARY_SCHEMA, temperature=0.2,
                                         tier_name="speak", purpose="secretary")
         question = str(reply.get("question") or "").strip()

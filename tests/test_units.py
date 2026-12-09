@@ -353,3 +353,22 @@ async def test_mcp_outcome_reports_progress_until_the_discussion_is_done(monkeyp
         transport=httpx.MockTransport(handler), base_url="http://t"))
     out = await mind.outcome(10)
     assert not out["finished"] and out["voice_thoughts"] == 1 and "outcome(10)" in out["next"]
+
+
+def test_role_character_from_room(tmp_path):
+    from polyphony import prompts
+    from polyphony.config import ROOT
+    from polyphony.frame import Frame, role_text
+
+    assert role_text(tmp_path / "secretary.md") is None  # optional
+    (tmp_path / "secretary.md").write_text("---\n---\nNo stake in any outcome.\n")
+    character = role_text(tmp_path / "secretary.md")
+    assert character == "No stake in any outcome."
+    system = prompts.secretary_system(Frame(text="A room."), "quiet", character)
+    assert "<character>\nNo stake in any outcome.\n</character>" in system
+    assert system.index("<character>") < system.index(prompts.SECRETARY_WHEN["quiet"].strip())
+    assert "<character>" not in prompts.investigator_system(Frame(text="A room."))
+    # The default room ships both roles and seven members.
+    team = ROOT / "rooms" / "team"
+    assert role_text(team / "secretary.md") and role_text(team / "investigator.md")
+    assert len(list((team / "voices").glob("*/voice.md"))) == 7

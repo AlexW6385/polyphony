@@ -28,7 +28,7 @@ from sqlalchemy import select, update
 from . import llm, prompts
 from .config import Settings
 from .db import Investigation, Thought
-from .frame import get_frame
+from .frame import get_frame, role_text
 from .stream import Stream
 
 log = logging.getLogger(__name__)
@@ -119,7 +119,8 @@ async def run_task(stream: Stream, settings: Settings, task: dict[str, Any]) -> 
         user = prompts.render(recent, [], {}, [], None, tz=settings.timezone,
                               extra=prompts.investigation_block(task["requested_by"],
                                                                 task["request"]))
-        text = await llm.complete_text(settings.speak_tier, prompts.investigator_system(frame),
+        text = await llm.complete_text(settings.speak_tier, prompts.investigator_system(
+                                           frame, role_text(settings.role_file("investigator"))),
                                        user, tier_name="speak", purpose="investigator",
                                        web_search=True)
         text = (text or "").strip() or "(nothing found)"

@@ -133,6 +133,10 @@ class Settings(BaseSettings):
     def frame_file(self) -> Path:
         return self.room_dir / "frame.md"
 
+    def role_file(self, role: str) -> Path:
+        """The character of a role (secretary, investigator): `<room>/<role>.md`, optional."""
+        return self.room_dir / f"{role}.md"
+
     # ------------------------------------------------------------------ tiers
 
     def _tier(self, name: str, fallback: TierConfig | None = None) -> TierConfig:

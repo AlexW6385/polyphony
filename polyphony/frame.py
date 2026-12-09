@@ -43,6 +43,18 @@ class Frame:
         return {"text": self.text}
 
 
+def role_text(path: Path) -> str | None:
+    """A role's character from its file in the room, read on every call; None if absent.
+
+    Like the frame, it belongs to the room and is not editable from the page.
+    """
+    try:
+        body, _ = parse_front_matter(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    return body.strip() or None
+
+
 async def get_frame(sessions: async_sessionmaker) -> Frame:
     async with sessions() as s:
         row = await s.get(FrameRow, FRAME_ROW)

@@ -30,6 +30,22 @@ position:
   `running` tasks are requeued on start; the report is appended before the task is marked done
   and is checked for first, so a crash neither loses nor duplicates it.
 
+Each role has a character as well as a procedure. The procedure (when to look, how a vote runs,
+what a report holds) is engine text shared by every room; the character is the room's
+`secretary.md` / `investigator.md`, placed after the engine in that role's system prompt, so a
+room can have a cautious or a brisk secretary without touching the engine. Like the frame it is
+read from the room on every call and is not editable from the page.
+
+**The default room** (`rooms/team`) is nine agents: the secretary, the investigator and seven
+members of a small software company (backend, sales, design, money, a junior developer, a
+co-founder, people and operations). Each member's text states what it knows and where it is out
+of its depth, so the first round of a vote has something to weigh; how it decides, how it uses
+the investigator and how it feels about votes, so the motion and the task queue are exercised
+by character rather than by rule; and a blind spot, so no member is right about everything.
+The members pull in pairs: leo (move fast) against maya and tom (evidence, downside), ines (test
+first) against leo, raj (three years) against aya (the next two weeks), noor (fairness) against
+the urge to vote.
+
 **Participation is two-stage.** Stage one is the listen, a cheap model deciding speak or not
 (plus `want_vote` and `ask`); stage two, the speak model, runs only on a yes. In real use 16% of
 744 listens went on to speak.

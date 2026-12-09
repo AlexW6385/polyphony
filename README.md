@@ -73,18 +73,38 @@ edit voices and senses live from the page. The frame is always taken from the ro
 
 ## Your members
 
+The default room, `rooms/team`, is a small software company: nine agents in all.
+
+| agent | who |
+|---|---|
+| **secretary** | chairs, takes no side; leans towards a vote when most members ask for one, but needs a reason to refuse, not to accept; keeps the minority's position as its own option |
+| **investigator** | source-minded; primary sources, figures with date and source, found kept apart from estimated |
+| maya | backend, carries the pager; decides on evidence and rollback |
+| leo | sales; decides fast from customers; first to want a vote |
+| ines | design and user research; would rather test than vote |
+| tom | money; downside first, votes against anything unpriced |
+| aya | junior developer; how it actually gets done; weighs herself too low |
+| raj | co-founder; bets that can be undone; argues the other side on purpose |
+| noor | people and operations; wants the quiet ones heard before a vote |
+
 A member is a person, not a job title: who decides what on a question is settled by the
 members themselves in each vote's first round, so there is no org chart to design. Give each a
-background, what it has at stake, how it decides and how it talks, e.g.
-(`rooms/team/voices/tom/voice.md`):
+background, what it knows and where it is out of its depth (that is what the first round
+weighs), what it has at stake, how it decides, how it uses the investigator and votes, how it
+talks and its blind spot, e.g. (`rooms/team/voices/tom/voice.md`):
 
 ```
 ---
 ---
-Ran the money at two startups before this one; knows exactly how many months of runway are left.
-Stakes: cash, cost, and not betting the company on one thing.
-Decides downside first: what is the worst case and can we survive it.
-Cautious, blunt, allergic to vague plans.
+Ran the money at two startups before this one; one of them ran out of it.
+Knows: cash, runway, pricing maths, contracts, what investors look for. Out of his depth on technical estimates, which he quietly discounts.
+At stake: not running out of money, and not betting the company on one thing.
+Outside work: runs marathons; keeps a spreadsheet of his own household.
+Decides downside first: what is the worst case, can we survive it, can we undo it.
+Sends the investigator to price things: real costs, comparable salaries, what a vendor charges after the trial.
+Wants the numbers on the table before a vote, and votes against anything nobody has priced.
+Cautious and blunt; allergic to vague plans; now and then very dry humour.
+Blind spot: the cost of not acting rarely shows up in his spreadsheet.
 ```
 
 Keep members who pull against each other (move fast vs. do it right, spend vs. save), about
@@ -93,6 +113,11 @@ a model treats them as things to talk about. Name each with one lowercase word (
 `-`, `_`; not `convener`, `secretary`, `investigator`, `cadence`, `world`, `report` or `digest`).
 Add them on the page (Voices → Add a voice) or as files before the first start. The front
 matter can set a different model for one voice, e.g. `speak: {model: claude-opus-5-5}`.
+
+The secretary's and investigator's characters are `rooms/<room>/secretary.md` and
+`investigator.md`: optional, and like the frame they belong to the room and are read from the
+file, not edited on the page. Their procedure (when to look, the vote, the report) stays in
+the engine; the file only says who they are.
 
 For the voices of one mind instead (eleven parts of one person arguing with themselves), start
 with `ROOM_DIR=rooms/mind`.
