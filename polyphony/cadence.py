@@ -1,4 +1,4 @@
-"""Cadence: a vote on a question with two to four options, called by the clerk.
+"""Cadence: a vote on a question with two to four options, called by the secretary.
 
     round 1 standing: every voice weights every voice for this question; averaged, normalised
     round 2 vote:     every voice says which options it supports (any number), weighted
@@ -9,6 +9,10 @@
 The procedure itself runs as a LangGraph workflow (cadence_graph.py) with a
 checkpointer, so an interrupted cadence resumes from its last finished step.
 This module holds the storage helpers and the pure math.
+
+Votes do not stop the discussion and several can be open at once: each reads the stream
+as it stood when it was called (`as_of_seq`), so talk during the vote, other votes, or a
+crash and resume all leave its inputs unchanged.
 """
 
 from __future__ import annotations
@@ -17,11 +21,13 @@ import logging
 import re
 from typing import Any
 
+from sqlalchemy import select
+
 from . import jev, llm, prompts
 from .config import Settings
 from .db import Cadence
-from .stream import Stream
 from .frame import Frame
+from .stream import Stream
 from .voice import VoiceSpec
 
 log = logging.getLogger(__name__)
@@ -29,16 +35,25 @@ log = logging.getLogger(__name__)
 DECIDE_SHARE = 0.6  # weighted support an option needs to be decided
 
 
-async def _context(stream: Stream, settings: Settings, spec: VoiceSpec) -> str:
-    recent = prompts.cache_window(await stream.recent())
-    return prompts.render(recent, [], await stream.listens_latest(), await stream.forming(),
-                          spec.name, voice_text=spec.text, tz=settings.timezone)
+async def snapshot(stream: Stream, as_of_seq: int | None) -> list[dict[str, Any]]:
+    """What a vote reads: the stream up to the thought it was called at.
+
+    Votes run while the discussion goes on, several at a time, so each one is pinned to the
+    moment it was called. Only the stream is shown: who is listening or forming right now
+    would make the same vote read differently on a resume.
+    """
+    recent = await stream.until(as_of_seq) if as_of_seq is not None else await stream.recent()
+    return prompts.cache_window(recent)
 
 
-async def ask_jev(stream: Stream, settings: Settings, frame: Frame, spec: VoiceSpec, call,
-                  purpose: str) -> dict[str, Any] | None:
+def _context(settings: Settings, spec: VoiceSpec, recent: list[dict[str, Any]]) -> str:
+    return prompts.render(recent, [], {}, [], spec.name, voice_text=spec.text,
+                          tz=settings.timezone)
+
+
+async def ask_jev(settings: Settings, frame: Frame, spec: VoiceSpec, call, purpose: str,
+                  recent: list[dict[str, Any]]) -> dict[str, Any] | None:
     """A cadence round on Jev: `call(state)` returns the answer; None if Jev failed."""
-    recent = prompts.cache_window(await stream.recent())
     st = jev.state(frame, recent, me=spec.name, voice_text=spec.text, tz=settings.timezone)
     try:
         return await call(st)
@@ -48,13 +63,13 @@ async def ask_jev(stream: Stream, settings: Settings, frame: Frame, spec: VoiceS
         return None
 
 
-async def ask(stream: Stream, settings: Settings, frame: Frame, spec: VoiceSpec, tier_name: str,
-              system: str, purpose: str,
+async def ask(settings: Settings, spec: VoiceSpec, tier_name: str, system: str, purpose: str,
+              recent: list[dict[str, Any]],
               schema: dict[str, Any] | None = None) -> dict[str, Any] | None:
     base = settings.listen_tier if tier_name == "listen" else settings.speak_tier
     tier = llm.resolve_tier(base, spec.overrides.get(tier_name))
     try:
-        return await llm.complete_json(tier, system, await _context(stream, settings, spec),
+        return await llm.complete_json(tier, system, _context(settings, spec, recent),
                                        temperature=0.5, tier_name=tier_name, purpose=purpose,
                                        voice=spec.name, schema=schema)
     except Exception:
@@ -77,10 +92,10 @@ async def get_cadence(stream: Stream, cadence_id: int) -> dict[str, Any] | None:
 
 
 async def create_cadence(stream: Stream, question: str, options: list[str], called_by: str,
-                         status: str) -> int:
+                         status: str, as_of_seq: int | None = None) -> int:
     async with stream.sessions() as s:
         row = Cadence(resolution=question, options=options, proposed_by=called_by,
-                      status=status)
+                      status=status, as_of_seq=as_of_seq)
         s.add(row)
         await s.commit()
         await s.refresh(row)
@@ -138,7 +153,7 @@ def tally(weights: dict[str, float], votes: dict[str, dict[str, Any]],
     return {"shares": shares, "winner": top if decided else None, "decided": decided}
 
 
-_PICK = re.compile(r"^\s*([A-Za-z]|\d+)\s*[.、:：)）-]?\s*(.*)$", re.S)
+_PICK = re.compile(r"^\s*([A-Za-z]|\d+)\s*[.、:：)）-]?\s*(.*)$", re.DOTALL)
 
 
 def _option_index(t: str, options: list[str]) -> int | None:
@@ -206,15 +221,25 @@ def summarize(question: str, options: list[str], weights: dict[str, float],
 # --------------------------------------------------------------------------- procedures
 
 
+async def open_cadences(stream: Stream) -> list[dict[str, Any]]:
+    """Votes still running, oldest first."""
+    async with stream.sessions() as s:
+        rows = (await s.scalars(select(Cadence).where(Cadence.status == "running")
+                                .order_by(Cadence.id))).all()
+        return [r.to_dict() for r in rows]
+
+
 async def run_cadence(stream: Stream, settings: Settings, question: str, options: list[str],
-                      called_by: str = "clerk") -> dict:
-    """Run both rounds through the workflow and record the result. The caller holds the slot."""
+                      called_by: str = "secretary", as_of_seq: int | None = None) -> dict:
+    """Run both rounds through the workflow and record the result.
+
+    Several cadences can run at once, and the discussion goes on meanwhile: each is pinned
+    to `as_of_seq` (default: the newest thought now) and checkpointed on its own thread.
+    """
     from . import cadence_graph
 
-    cadence_id = None
-    try:
-        cadence_id = await create_cadence(stream, question, options, called_by, "running")
-        await cadence_graph.start(stream, settings, cadence_id, question, options, called_by)
-    finally:
-        await stream.release_cadence()
+    if as_of_seq is None:
+        as_of_seq = await stream.last_seq()
+    cadence_id = await create_cadence(stream, question, options, called_by, "running", as_of_seq)
+    await cadence_graph.start(stream, settings, cadence_id, question, options, called_by)
     return await get_cadence(stream, cadence_id)

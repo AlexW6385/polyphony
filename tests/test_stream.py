@@ -59,7 +59,7 @@ async def test_subscribe_sees_appends(stream):
 
     task = asyncio.create_task(watch())
     await ready.wait()
-    await stream.append("conscious", "conscious", "one")
+    await stream.append("convener", "convener", "one")
     await stream.append("rest", "voice", "two")
     await asyncio.wait_for(task, 5)
     assert [t["content"] for t in got] == ["one", "two"]

@@ -129,3 +129,42 @@ async def test_crash_before_first_checkpoint_runs_from_start(stream, settings, f
     st, votes = await status(stream, cid)
     assert st == "resolved" and len(votes) == len(VOICES)
     assert len(await records(stream, cid)) == 1
+
+
+async def test_crash_after_a_round_answered_but_before_its_checkpoint(stream, settings, fake):
+    """Every voice of a round has saved its answer (pending writes), but the process died
+    before the round's checkpoint was written. The state then shows no `next` step while
+    the round's tasks are still there; resume must apply them and go on, not take the
+    cadence for finished. (Found by the parallel crash benchmark: 21 of 50 trials left a
+    vote stuck before this was fixed.)"""
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    class LosesCheckpoint(InMemorySaver):
+        """Drops every checkpoint from the one after the standing round (step 2) on, as if the
+        process died while writing it; the voices' answers (pending writes) are saved."""
+
+        dying = True
+
+        async def aput(self, config, checkpoint, metadata, new_versions):
+            if self.dying and metadata.get("step", -1) >= 2:
+                return {"configurable": {**config["configurable"],
+                                         "checkpoint_id": checkpoint["id"]}}
+            return await super().aput(config, checkpoint, metadata, new_versions)
+
+    cadence_graph._checkpointer = LosesCheckpoint()
+    await add_voices(stream, VOICES)
+    scripted(fake, crash_after=0, crash_round="vote")  # dies on the first vote call
+    cid = await cad.create_cadence(stream, "Which?", ["a", "b"], "test", "running")
+    with pytest.raises(Crash):
+        await cadence_graph.start(stream, settings, cid, "Which?", ["a", "b"], "test")
+    snap = await cadence_graph.build(stream, settings).aget_state(cadence_graph._config(cid))
+    assert not snap.next and snap.tasks  # the shape that used to look finished
+    before = len(fake.calls)
+
+    cadence_graph._checkpointer.dying = False  # the restarted process
+    scripted(fake)
+    await cadence_graph.resume_unfinished(stream, settings)
+    st, votes = await status(stream, cid)
+    assert st == "resolved" and len(votes) == len(VOICES)
+    assert len(await records(stream, cid)) == 1
+    assert len(fake.calls) - before == len(VOICES)  # standing kept; only the vote round ran

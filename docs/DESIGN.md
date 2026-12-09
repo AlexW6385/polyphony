@@ -1,8 +1,66 @@
 # Polyphony — design
 
-> Many voices of one mind, no conductor.
+> A meeting room for AI agents: many voices, no conductor.
 
-## Current state (v1.2)
+## Current state (v2: a group's meeting room)
+
+v2 turns Polyphony from the voices of one mind into a **group's meeting room**, and makes the
+room run like one: functional roles, votes that do not stop the talk, and several open at once.
+The voices of one mind remain as a room (`rooms/mind`); the default room is `rooms/team`.
+
+**The scene.** A group meets. Each voice is a member: its own background, stakes, way of
+deciding and temperament, but it belongs to the group and lives with what the group decides.
+There are no titles. The convener (the human) brings matters in. The discussion has no
+conductor: every member reads the shared stream and decides on its own whether to speak, so
+what happens next is only the sum of independent reactions.
+
+**Roles.** Ordinary members are the basic unit; two roles are functional and never argue a
+position:
+
+- **secretary** (was "clerk"): decides when to settle something by a vote and drafts the
+  question and options. It looks every 5 new thoughts, once after 30 s of quiet, and at once
+  when at least two thirds of the members' latest listens set `want_vote` (only listens to
+  thoughts newer than its last look count, so the same wishes do not fire twice). Their wish is
+  shown to it, but the call is its own: it declines when the discussion has not prepared a real
+  choice.
+- **investigator**: does legwork any member asks for. A listen may carry `ask`, one concrete
+  task; it is queued in the `investigations` table (one open task per member, none twice), run
+  by up to `INVESTIGATOR_PARALLEL` (2) workers with web search over the stream as of the
+  request, and reported as a `report` thought naming who asked. Claimed with SKIP LOCKED;
+  `running` tasks are requeued on start; the report is appended before the task is marked done
+  and is checked for first, so a crash neither loses nor duplicates it.
+
+**Participation is two-stage.** Stage one is the listen, a cheap model deciding speak or not
+(plus `want_vote` and `ask`); stage two, the speak model, runs only on a yes. In real use 16% of
+744 listens went on to speak.
+
+**Votes are proportional and two-round.** Round one (standing): every member proposes a weight
+from 0 to 1 for every member on this question, by expertise and stake; the weights are averaged
+and normalised. Round two: each member supports any of the options; an option's support is the
+weighted share; the top option is decided at 60% and strictly ahead of the next. So expertise
+counts without an org chart: it is recognised per question by the members themselves.
+
+**Votes run alongside the talk, several at once.** The single cadence slot and the voices'
+waiting loop are gone. The secretary opens a vote in the background (at most `MAX_OPEN_VOTES`,
+3), never a second one on a question already open (compared ignoring case, spacing and
+punctuation, under a lock, after re-reading the open votes). Each vote is pinned to the newest
+thought when it was called (`cadences.as_of_seq`) and every round reads the stream up to there
+from PostgreSQL (`Stream.until`), with no "who is listening now" in the prompt; so neither the
+ongoing talk, nor other votes, nor a crash and resume can change what it votes on. Each vote is
+its own LangGraph thread, and `resume_unfinished` resumes them side by side.
+
+**Resume fix.** A vote whose round had every answer saved as pending writes but whose checkpoint
+was never written showed no `next` step, and resume took it for finished. The parallel crash
+benchmark exposed it (29/50 trials fully correct before, 50/50 after); a vote is now finished
+only with neither `next` nor pending tasks. See `docs/MEASUREMENTS.md` §3.
+
+**Words changed:** `conscious` → `convener` (thoughts are migrated, old names still accepted);
+`clerk` → `secretary`; `mind/` → `rooms/<room>/`, `MIND_DIR` → `ROOM_DIR` (old name accepted).
+New thought kind `report`. The engine text stays framing-neutral; "I is the person" now lives in
+the mind room's frame.
+
+## v1.2 (the voices of one mind)
+
 
 v1.2 adds three things on top of v1.1 (described in place below): **memory** is back, on a
 multilingual local model; voices show a **listening** state; and the decision calls can run on
@@ -22,7 +80,7 @@ and dropped; cadence stayed).
 | **frame** | `Frame`, `frame.py`, `frames` table, `GET /frame`, `mind/frame.md` | what this mind is and how its voices relate; first in every prompt |
 | **conscious** | thought kind and author `conscious`; **Think** on the page | the person, the conscious part of the mind |
 | **quiet** | a listen with `speak: false` | a voice that chooses not to speak |
-| voice, listen, speak, cadence, clerk, digest, sense | unchanged | |
+| voice, listen, speak, cadence, secretary, digest, sense | unchanged | |
 
 **Removed:** ensembles (one set of frame, voices and senses under `mind/`; the `ENSEMBLE`
 setting and the `council` and `public` examples are gone; the human is always `conscious`);
@@ -68,8 +126,8 @@ waits for the vote; no quoting or citing other thoughts, no repeating what was s
 small details go. A proposal
 just turned down is not proposed again straight away.
 
-**The clerk calls the votes.** Voices no longer propose cadences, and nothing is started by
-hand. The clerk, an edge component like the digest and not a voice, checks the discussion every
+**The secretary calls the votes.** Voices no longer propose cadences, and nothing is started by
+hand. The secretary, an edge component like the digest and not a voice, checks the discussion every
 15 new thoughts and once after 30 s of quiet that follows something new. Each check is one call
 on the speak model that answers whether a vote is due and, if so, the question and its options
 (at least two, as many as there are real alternatives) drawn from the discussion. A vote is only
@@ -92,13 +150,13 @@ voice's weight, choice and reason. On the page the person types under **Think**.
 **Answers, not procedures.** The plain-talk rule forbids inventing facts about the person (what
 they did, own, said or plan), not using general knowledge: when the question asks for a choice,
 voices name concrete options instead of sending it back as "look it up" or "ask someone". The
-clerk's vote asks what conscious actually asked, and its options are answers to that (the
+secretary's vote asks what conscious actually asked, and its options are answers to that (the
 things to pick), never steps. An eleventh voice, `intent`, keeps the original question and what
 the person really wants in view, and pulls a drifting discussion back to a usable answer.
 
 **Web search when speaking.** A voice's speak call (Anthropic only) carries the server-side web
 search tool with `max_uses: 1`: the model searches only when it decides a fact needs checking, at
-most once per thought (about 2¢ per search). Listening, votes, the clerk and the digest stay
+most once per thought (about 2¢ per search). Listening, votes, the secretary and the digest stay
 offline. `SPEAK_WEB_SEARCH=false` turns it off; some organisations must first allow web search in
 the Claude Console. Text the model wrote before its search is dropped, so only the reply lands.
 
@@ -136,7 +194,7 @@ returns typed answers with probabilities instead of text, in well under a second
 a language model's price: listen (speak? as a probability against `JEV_SPEAK_THRESHOLD`, how
 long to wait as a score over four levels, mood as a choice), standing (each voice's weight as a
 score), vote (support for each option as a probability, so approval voting stays) and the
-clerk's "is a vote due?" (only a yes reaches the speak model, which drafts the question and
+secretary's "is a vote due?" (only a yes reaches the speak model, which drafts the question and
 options, since Jev cannot write them). Jev reads a JSON state with the same facts a listen
 prompt shows, trimmed to the last 30 thoughts because irrelevant context hurts its accuracy. A
 listen decided by Jev has no written reason (its reason records p(speak)); reasons are not shown

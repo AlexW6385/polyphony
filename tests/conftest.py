@@ -56,8 +56,8 @@ def settings(tmp_path):
         database_url=DB_URL, redis_url=REDIS_URL,
         listen_provider="fake", listen_model="fake-listen",
         speak_provider="fake", speak_model="fake-speak",
-        mind_dir=tmp_path / "mind", namespace="ptest",
-        run_senses=False, run_digest=False, run_clerk=False, run_memory=False,
+        room_dir=tmp_path / "mind", namespace="ptest",
+        run_senses=False, run_digest=False, run_secretary=False, run_investigator=False, run_memory=False,
         pause_scale=0.0,
         _env_file=None,
     )

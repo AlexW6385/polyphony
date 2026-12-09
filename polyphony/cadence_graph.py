@@ -9,6 +9,9 @@
   its result is saved the moment it arrives: after a crash or restart,
   `resume_unfinished()` continues every running cadence and asks only the
   voices that had not answered yet, not the whole round again.
+- Several cadences can run at once, while the discussion goes on. Each reads the
+  stream only up to the thought it was called at (`as_of_seq`, fixed in `prepare`),
+  so neither the ongoing talk nor a resume changes what it votes on.
 - `record` is idempotent: if the crash came after the result thought was
   appended but before the checkpoint saw it, the resumed run finds that thought
   and does not append a second one.
@@ -21,8 +24,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
 import operator
+from datetime import UTC, datetime
 from typing import Annotated, Any, TypedDict
 
 from langgraph.checkpoint.memory import InMemorySaver
@@ -38,6 +41,7 @@ from .cadence import (
     average_weights,
     get_cadence,
     set_fields,
+    snapshot,
     summarize,
     tally,
 )
@@ -55,6 +59,7 @@ class CadenceState(TypedDict, total=False):
     question: str
     options: list[str]
     called_by: str
+    as_of_seq: int | None
     names: list[str]
     voice: str  # set only in the per-voice tasks
     proposals: Annotated[dict[str, Any], operator.or_]  # merged across per-voice tasks
@@ -108,7 +113,9 @@ def build(stream: Stream, settings: Settings):
 
     async def prepare(state: CadenceState) -> CadenceState:
         specs = await load_voice_specs(stream.sessions, settings)
-        return {"names": [s.name for s in specs]}
+        async with stream.sessions() as s:
+            row = await s.get(Cadence, state["cadence_id"])
+        return {"names": [s.name for s in specs], "as_of_seq": row.as_of_seq if row else None}
 
     def fan_out(node: str):
         def route(state: CadenceState) -> list[Send]:
@@ -121,14 +128,15 @@ def build(stream: Stream, settings: Settings):
         if s is None:
             return {"proposals": {name: None}}
         frame = await get_frame(stream.sessions)
+        recent = await snapshot(stream, state.get("as_of_seq"))
         if jev.enabled(settings):
-            a = await ask_jev(stream, settings, frame, s,
+            a = await ask_jev(settings, frame, s,
                               lambda st: jev.standing(settings, st, s.name, q, opts, names),
-                              "standing")
+                              "standing", recent)
             if a is not None:
                 return {"proposals": {name: a}}
-        a = await ask(stream, settings, frame, s, "listen",
-                      prompts.standing_system(frame, q, opts, names), "standing")
+        a = await ask(settings, s, "listen", prompts.standing_system(frame, q, opts, names),
+                      "standing", recent)
         return {"proposals": {name: a}}
 
     async def weights(state: CadenceState) -> CadenceState:
@@ -144,14 +152,15 @@ def build(stream: Stream, settings: Settings):
         if s is None:  # a voice removed mid-cadence does not count
             return {"votes": {name: _normalize_vote(None, opts)}}
         frame = await get_frame(stream.sessions)
+        recent = await snapshot(stream, state.get("as_of_seq"))
         a = None
         if jev.enabled(settings):
-            a = await ask_jev(stream, settings, frame, s,
-                              lambda st: jev.vote(settings, st, s.name, q, opts, w), "vote")
+            a = await ask_jev(settings, frame, s,
+                              lambda st: jev.vote(settings, st, s.name, q, opts, w), "vote",
+                              recent)
         if a is None:
-            a = await ask(stream, settings, frame, s, "listen",
-                          prompts.vote_system(frame, q, opts, w), "vote",
-                          schema=prompts.VOTE_SCHEMA)
+            a = await ask(settings, s, "listen", prompts.vote_system(frame, q, opts, w), "vote",
+                          recent, schema=prompts.VOTE_SCHEMA)
         return {"votes": {name: _normalize_vote(a, opts)}}
 
     async def count(state: CadenceState) -> CadenceState:
@@ -172,9 +181,8 @@ def build(stream: Stream, settings: Settings):
             meta = {"cadence_id": cid, "question": state["question"], "options": state["options"],
                     "called_by": state["called_by"], "weights": state["weights"],
                     "votes": state["votes"], "result": state["result"]}
-            # Appended after the running flag is cleared, so this thought wakes the voices.
             await stream.append("cadence", "cadence", content, meta=meta)
-        await set_fields(stream, cid, status="resolved", resolved_at=datetime.now(timezone.utc))
+        await set_fields(stream, cid, status="resolved", resolved_at=datetime.now(UTC))
         return {"recorded": True}
 
     g = StateGraph(CadenceState)
@@ -205,7 +213,7 @@ async def _empty(stream: Stream, settings: Settings, cadence_id: int) -> bool:
         return False
     result = {"shares": [], "winner": None, "decided": False}
     await set_fields(stream, cadence_id, status="resolved", weights={}, votes={}, result=result,
-                     resolved_at=datetime.now(timezone.utc))
+                     resolved_at=datetime.now(UTC))
     return True
 
 
@@ -239,8 +247,11 @@ async def resume(stream: Stream, settings: Settings, cadence_id: int) -> None:
             return
         await start(stream, settings, cadence_id, row.resolution, row.options, row.proposed_by)
         return
-    if not snap.next:
-        return
+    if not snap.next and not snap.tasks:
+        return  # reached the end
+    # `next` alone is not enough: when every task of a step has saved its answer (pending
+    # writes) but the crash came before the step's checkpoint, `next` is empty while the
+    # step's tasks are still there. Invoking applies those writes and goes on.
     await set_fields(stream, cadence_id, status="running")
     await stream.set_cadence_running(cadence_id, True)
     try:
@@ -253,9 +264,12 @@ async def resume_unfinished(stream: Stream, settings: Settings) -> None:
     """On startup: continue every cadence a crash left in `running`."""
     async with stream.sessions() as s:
         ids = (await s.scalars(select(Cadence.id).where(Cadence.status == "running"))).all()
-    for cid in ids:
+    async def one(cid: int) -> None:
         log.info("resuming cadence %s", cid)
         try:
             await resume(stream, settings, cid)
         except Exception:
             log.exception("could not resume cadence %s", cid)
+
+    # Each cadence has its own checkpoint thread, so they resume side by side.
+    await asyncio.gather(*(one(cid) for cid in ids))

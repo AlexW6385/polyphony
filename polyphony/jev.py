@@ -13,7 +13,7 @@ listen model:
     listen      speak? (noul), how long to wait (score), mood (choice)
     standing    each voice's weight on the question (one score per voice)
     vote        support for each option (one noul per option: approval voting stays)
-    clerk       is a vote due? (noul) -- only a yes goes on to the speak model, which drafts
+    secretary       is a vote due? (noul) -- only a yes goes on to the speak model, which drafts
                 the question and options (Jev cannot write them)
 
 A listen decided by Jev has no written reason; its reason field records p(speak). Reasons are
@@ -338,16 +338,16 @@ async def vote(settings: Settings, st: dict[str, Any], me: str, question: str,
     return vote_answer(answers, options, settings.jev_support_threshold)
 
 
-# --------------------------------------------------------------------------- clerk
+# --------------------------------------------------------------------------- secretary
 
 
-def clerk_questions(when_text: str) -> dict[str, dict[str, Any]]:
+def secretary_questions(when_text: str) -> dict[str, dict[str, Any]]:
     return {
         "vote_due": {
             "type": "noul",
             "instructions": (
-                "The `stream` is a discussion between voices; `conscious` is the person who "
-                "brought the question in. Is it time to settle what conscious asked by a vote? "
+                "The `stream` is a discussion between voices; `convener` is the person who "
+                "brought the question in. Is it time to settle what the convener asked by a vote? "
                 "Leave alone what a [cadence] line has already decided.\n\n" + when_text),
             "criteria": {
                 "true": "there is a real choice to settle by a vote now",
@@ -358,5 +358,5 @@ def clerk_questions(when_text: str) -> dict[str, dict[str, Any]]:
 
 
 async def vote_due(settings: Settings, st: dict[str, Any], when_text: str) -> float:
-    answers = await ask(settings, st, clerk_questions(when_text), purpose="clerk")
+    answers = await ask(settings, st, secretary_questions(when_text), purpose="secretary")
     return float(answers["vote_due"].get("noul") or 0.0)

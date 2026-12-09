@@ -26,7 +26,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from . import jev, llm, prompts
+from . import investigator, jev, llm, prompts
 from .config import Settings
 from .db import VoiceRow
 from .frame import DEFAULT_FRAME, Frame
@@ -128,10 +128,8 @@ class Voice:
                 window = stagger_window(self.settings, await count_enabled(self.stream.sessions))
                 await asyncio.sleep(random.uniform(0, window))
                 self._wake.clear()
-                while await self.stream.cadence_running():
-                    # A cadence this voice is part of is running; the cadence
-                    # thought will wake us again when it is over.
-                    await asyncio.sleep(1)
+                # Votes run alongside: a voice keeps listening and speaking while one is
+                # open; the vote itself reads the stream as it was when it was called.
                 try:
                     await self.listen()
                 except asyncio.CancelledError:
@@ -176,12 +174,14 @@ class Voice:
         return {"strays": strays, "memories": memories,
                 "others": await self.stream.listens_latest(),
                 "listening": await self.stream.listening(),
-                "forming": await self.stream.forming()}
+                "forming": await self.stream.forming(),
+                "investigations": await investigator.open_tasks(self.stream)}
 
     def _render(self, shown, ctx, extra: str | None = None) -> str:
         return prompts.render(shown, ctx["strays"], ctx["others"], ctx["forming"], self.name,
                               voice_text=self.spec.text, extra=extra, tz=self.settings.timezone,
-                              listening=ctx["listening"], memories=ctx["memories"])
+                              listening=ctx["listening"], memories=ctx["memories"],
+                              investigations=ctx.get("investigations"))
 
     async def _decide(self, shown, ctx) -> dict[str, Any]:
         if jev.enabled(self.settings):
@@ -209,6 +209,10 @@ class Voice:
             ctx = await self._context(shown)
             decision = normalize_decision(await self._decide(shown, ctx))
             await self.stream.record_listen(self.name, recent[-1]["seq"], decision)
+            if decision["ask"]:
+                # Handed to the investigator; its report lands in the stream when done.
+                await investigator.request(self.stream, self.name, decision["ask"],
+                                           recent[-1]["seq"])
         finally:
             await self.stream.set_listening(self.name, False)
         log.info("%s listened: %s — %s — %s", self.name,
@@ -260,9 +264,14 @@ def normalize_decision(d: dict[str, Any]) -> dict[str, Any]:
         pause = float(d.get("pause_seconds") or 0)
     except (TypeError, ValueError):
         pause = 0.0
+    want = d.get("want_vote")
+    if isinstance(want, str):
+        want = want.strip().lower() in ("true", "yes", "1")
     return {
         "speak": bool(speak),
         "mood": str(d.get("mood") or "")[:80],
         "reason": str(d.get("reason") or ""),
         "pause_seconds": pause,
+        "want_vote": bool(want),
+        "ask": str(d.get("ask") or "").strip()[:500],
     }

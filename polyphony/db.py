@@ -66,6 +66,10 @@ class Listen(Base):
     mood: Mapped[str] = mapped_column(String(80))
     reason: Mapped[str] = mapped_column(Text)
     pause_seconds: Mapped[float] = mapped_column(Float)
+    # Whether this voice thinks the meeting should settle something by a vote now; the
+    # secretary reads every voice's latest answer.
+    want_vote: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    ask: Mapped[str] = mapped_column(Text, default="", server_default="")  # task for the investigator
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     def to_dict(self) -> dict[str, Any]:
@@ -77,7 +81,38 @@ class Listen(Base):
             "mood": self.mood,
             "reason": self.reason,
             "pause_seconds": self.pause_seconds,
+            "want_vote": bool(self.want_vote),
+            "ask": self.ask or "",
             "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class Investigation(Base):
+    """A task a voice handed to the investigator: look something up, check or analyse it."""
+
+    __tablename__ = "investigations"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    requested_by: Mapped[str] = mapped_column(String(64))
+    request: Mapped[str] = mapped_column(Text)
+    as_of_seq: Mapped[int] = mapped_column(BigInteger)  # the stream it was asked against
+    status: Mapped[str] = mapped_column(String(16))  # queued | running | done | failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    report_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "requested_by": self.requested_by,
+            "request": self.request,
+            "as_of_seq": self.as_of_seq,
+            "status": self.status,
+            "attempts": self.attempts,
+            "report_seq": self.report_seq,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "finished_at": self.finished_at.isoformat() if self.finished_at else None,
         }
 
 
@@ -87,8 +122,11 @@ class Cadence(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     resolution: Mapped[str] = mapped_column(Text)  # the question put to the vote
     options: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
-    proposed_by: Mapped[str] = mapped_column(String(64))  # who called it: the clerk
+    proposed_by: Mapped[str] = mapped_column(String(64))  # who called it: the secretary
     status: Mapped[str] = mapped_column(String(16))  # running | resolved
+    # The last thought the vote is based on: every round reads the stream up to here, so
+    # talk that goes on during the vote cannot change it, and a resumed vote sees the same.
+    as_of_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     weights: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     votes: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
@@ -102,6 +140,7 @@ class Cadence(Base):
             "options": list(self.options or []),
             "proposed_by": self.proposed_by,
             "status": self.status,
+            "as_of_seq": self.as_of_seq,
             "weights": self.weights,
             "votes": self.votes,
             "result": self.result,

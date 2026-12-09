@@ -1,20 +1,32 @@
 # Polyphony
 
-> Many voices of one mind, no conductor.
+> A meeting room for AI agents: many voices, no conductor.
 
-Polyphony is the inside of a head, played out. Several AI agents, the *voices* of one mind,
-each with its own wants and temperament, read one shared *stream* of thoughts and each decides
-for itself whether to add to it. Nobody schedules them, moderates them or tells them when to
-stop. You, the conscious part, drop a thought in (**Think**); *senses* bring in news from feeds you chose;
-the *clerk* (not a voice) calls a *cadence*, a weighted vote between options drawn from the
-discussion; when the stream goes quiet, a *digest* says what came out of it: a decision, or a
-clear map of where the voices stand.
+Polyphony is a group's meeting room, played out by AI agents. Each *voice* is one member of the
+group, with its own background, stakes, way of deciding and temperament. They all read one shared
+*stream* and each decides for itself whether to speak: nobody schedules them, gives them turns or
+tells them when to stop. The convener (you) brings a matter in; the discussion moves only because
+each member reacts to it on its own.
 
-What a voice is lives in a sentence or two of text; what the whole mind is lives in one more
-text, the *frame*. There is no topic object, no turn order, no loop cap. A voice that listens and
-chooses not to speak stays quiet; when every voice does, the stream is quiet.
+Two functional roles keep it a meeting rather than a chat:
 
-Design: [`docs/DESIGN.md`](docs/DESIGN.md). Measured properties and how to rerun them: [`docs/MEASUREMENTS.md`](docs/MEASUREMENTS.md).
+- the **secretary** decides when to settle something by a vote. Any member can say it wants a
+  vote now; when two thirds do, the secretary looks at once and weighs that against its own
+  judgement. Votes do not stop the talk, and several questions can be voted on at once;
+- the **investigator** does legwork any member asks for (look something up, check a claim,
+  work something out) and reports back to the stream.
+
+A vote (*cadence*) is proportional: there are no fixed titles, so in a first round every member
+weighs every member for *this* question (who knows it best, who has most at stake), and in the
+second round they vote with those weights. The top option needs 60%. When the stream goes quiet, a
+*digest* says what came out: a decision, or a clear map of where the members stand.
+
+The room is self-organizing, but its machinery never loses or mangles a result: every thought
+has one order, every vote is checkpointed per member and resumes after a crash to the same result,
+and every vote reads the stream as it stood when it was called.
+
+Design: [`docs/DESIGN.md`](docs/DESIGN.md). Measured properties and how to rerun them:
+[`docs/MEASUREMENTS.md`](docs/MEASUREMENTS.md).
 
 ## Run it
 
@@ -32,73 +44,68 @@ open http://localhost:8000            # think something
 From a terminal:
 
 ```bash
-python scripts/say.py "should I take the AI specialization next term?"
+python scripts/say.py "should we ship the beta this Friday or wait a week?"
 python scripts/tail.py          # watch the stream live
 ```
 
-Without Docker: Python 3.12+, PostgreSQL 16, Redis 7, then
+`ROOM_DIR=rooms/mind` runs the voices of one person instead of a team. Without Docker: Python 3.12+, PostgreSQL 16, Redis 7, then
 `pip install -e ".[dev]" && python -m polyphony.main`.
 
 ## Words
 
 | word | meaning |
 |---|---|
-| **voice** | one agent of the mind, defined by a sentence or two of text (`mind/voices/<name>/voice.md`) |
-| **frame** | what this mind is and how its voices relate (`mind/frame.md`); first in every prompt; part of the mechanism, reloaded from the file on every start, not editable from the page |
-| **stream** | the one shared, ordered record of thoughts |
-| **conscious** | you: the conscious part of the mind; what you type under **Think** |
-| **listen** | a voice reading the stream and deciding whether to speak, or staying **quiet**; while it decides it shows as *listening* |
-| **memory** | older thoughts related to what is being said now, found by meaning and shown to the voices |
-| **clerk** | not a voice: every 5 new thoughts, and after 30 s of quiet, decides whether a vote is due and drafts its question and options; votes only on decisions conscious asked for, never on open questions, recommendations or idle talk |
-| **cadence** | the vote: voices weigh each other, then support any of the options; the top option wins with at least 60%; one at a time, everyone else waits |
+| **room** | a frame plus its voices and senses (`rooms/<room>/`). `rooms/team` (default) is a small company's meeting; `rooms/mind` is the voices of one person, all speaking as "I" |
+| **voice** | one member, defined by a few lines of text (`rooms/<room>/voices/<name>/voice.md`) |
+| **frame** | what this room is and how its voices relate (`rooms/<room>/frame.md`); first in every prompt; part of the mechanism, reloaded from the file on every start |
+| **stream** | the one shared, ordered record of the discussion |
+| **convener** | you: what you type under **Think** |
+| **listen** | a voice reading the stream and deciding whether to speak (stage one, a cheap model); only a yes calls the speak model (stage two). A listen can also ask for a vote (`want_vote`) or hand the investigator a task (`ask`) |
+| **secretary** | not a voice: looks every 5 new thoughts, after 30 s of quiet, and as soon as two thirds of the voices want a vote; decides whether to call one and drafts its question and options; never calls a second vote on a question already open; at most 3 open at once |
+| **investigator** | not a voice: runs the tasks voices hand it (with web search) and posts each result as a `report` |
+| **cadence** | the vote: round one, every voice weighs every voice for this question; round two, each supports any of the options with those weights; the top option wins with at least 60%; reads the stream as of the moment it was called, while the talk goes on |
 | **digest** | the outcome of a stretch of the stream, written after 90 s of quiet |
-| **sense** | a standing instruction that brings news from your feeds in as `world` thoughts, once a day |
+| **sense** | a standing instruction that brings news from feeds in as `world` thoughts, once a day |
 
-The voices and senses under `mind/` seed the database on first start; after that, edit them live
-from the page. The frame is always taken from `mind/frame.md`.
+The room under `ROOM_DIR` (default `rooms/team`) seeds the database on first start; after that,
+edit voices and senses live from the page. The frame is always taken from the room's
+`frame.md`.
 
-## Your voices
+## Your members
 
-A voice is one part of you: a want, a worry, a way of seeing things. The voices are not
-characters or experts; they all speak as "I", and "I" is you. What makes a discussion worth
-reading is that they pull in different directions, the way your own thoughts do.
-
-Each voice is one or two sentences: what it cares about and how it talks. That is the whole
-definition. For example (`mind/voices/restraint/voice.md`):
+A member is a person, not a job title: who decides what on a question is settled by the
+members themselves in each vote's first round, so there is no org chart to design. Give each a
+background, what it has at stake, how it decides and how it talks, e.g.
+(`rooms/team/voices/tom/voice.md`):
 
 ```
 ---
 ---
-觉得越少越好，能删就删，多一个步骤、多一句话都嫌多。说话很短。
+Ran the money at two startups before this one; knows exactly how many months of runway are left.
+Stakes: cash, cost, and not betting the company on one thing.
+Decides downside first: what is the worst case and can we survive it.
+Cautious, blunt, allergic to vague plans.
 ```
 
-The eleven voices in `mind/voices/` are the author's own, drawn from their style. To make your own:
+Keep members who pull against each other (move fast vs. do it right, spend vs. save), about
+six to twelve of them; fewer rarely disagree, more get little to say. Leave out sample lines:
+a model treats them as things to talk about. Name each with one lowercase word (`a-z`, digits,
+`-`, `_`; not `convener`, `secretary`, `investigator`, `cadence`, `world`, `report` or `digest`).
+Add them on the page (Voices → Add a voice) or as files before the first start. The front
+matter can set a different model for one voice, e.g. `speak: {model: claude-opus-5-5}`.
 
-1. **Find your recurring pulls.** Read things you wrote yourself (chats with an assistant,
-   notes, a journal), or ask a model that knows your history to list the tensions it sees:
-   what you keep wanting, what you worry about, how you argue with yourself.
-2. **Merge and cut to about eight to twelve.** Fewer than six rarely disagree; many more and
-   each one gets little to say. Keep pairs that pull against each other (move fast vs. do it
-   right, more vs. less).
-3. **Write each in one or two sentences, without examples.** Describe the stance and the
-   manner of speaking. Leave out sample lines and personal facts: a model treats them as
-   things to talk about, and the voice keeps bringing them up.
-4. **Name each with one lowercase word** (`a-z`, digits, `-`, `_`; not `conscious`, `cadence`, `world` or `digest`).
-
-Add them on the page (Voices → Add a voice) or as `mind/voices/<name>/voice.md`. Files seed the
-database only on first start, when it has no voices yet; after that, the page is where voices
-are added, edited, disabled or deleted. The front matter can set a different model for one
-voice, e.g. `speak: {model: claude-opus-5-5}`; leave it empty otherwise.
+For the voices of one mind instead (eleven parts of one person arguing with themselves), start
+with `ROOM_DIR=rooms/mind`.
 
 ## Models
 
 | tier | called | default |
 |---|---|---|
-| `listen` | every new thought, once per voice; the cadence rounds | `claude-haiku-5-5` |
-| `speak` | when a voice speaks; the clerk; the digest; judges evals | `claude-sonnet-5-5` |
+| `listen` | every new thought, once per voice (stage one: speak or not); the cadence rounds | `claude-haiku-5-5` |
+| `speak` | when a voice speaks (stage two); the secretary; the investigator; the digest; judges evals | `claude-sonnet-5-5` |
 | `sense` | picks and summarises news | the speak model |
 | `embed` | every thought once, in the background; one query per stream state | `qwen3-embedding:0.6b` in Ollama |
-| `jev` | instead of listen, the cadence rounds and the clerk's "vote due?", when Use Jev is on | off |
+| `jev` | instead of listen, the cadence rounds and the secretary's "vote due?", when Use Jev is on | off |
 
 Prompts are laid out for the provider's prompt cache: the frame and rules first, then the stream
 (the same for every voice, absolute times, one cache block per thought), and only then what is
@@ -111,7 +118,7 @@ Set the provider, key and the two models on the settings page, or in `.env`
 
 ## Memory
 
-Every voice, conscious and world thought is embedded in the background (never on the append
+Every voice, convener and world thought is embedded in the background (never on the append
 path) and stored in PostgreSQL with pgvector. When a voice listens or speaks, the last few
 thoughts are embedded as the query and the nearest older thoughts (outside the window the
 voice already sees, cosine similarity at least `MEMORY_MIN_SIMILARITY`, at most `MEMORY_K`) are
@@ -127,7 +134,7 @@ recalled at any point of the stream; `GET /memory/status` shows how far the embe
 
 ## Decisions: listen model or Jev
 
-Listening, the two cadence rounds and the clerk's "is a vote due?" are decisions, not writing.
+Listening, the two cadence rounds and the secretary's "is a vote due?" are decisions, not writing.
 By default the listen model makes them. Turn on **Use Jev** in the Jev section of the settings page
 (or `DECIDER=jev`) to send them to [Jev](https://typesafe.ai), TypeSafe AI's decision model,
 which answers typed questions with probabilities instead of text: speak or not as a
@@ -156,7 +163,8 @@ article text. There is no search step: voices search the web themselves when the
 
 ## Polyphony as an MCP server
 
-Other AI apps (Claude Code, Claude Desktop) can bring a question to your voices.
+Other AI apps and agent systems (Claude Code, Claude Desktop, any MCP client) can bring a
+question to the room and get its decision back.
 
 ```bash
 claude mcp add polyphony -- docker compose -f /path/to/polyphony/docker-compose.yml \
@@ -165,14 +173,13 @@ claude mcp add polyphony -- docker compose -f /path/to/polyphony/docker-compose.
 
 | Tool | What it does |
 |---|---|
-| `ask` | brings a question in as conscious and returns at once with its `asked_seq` |
+| `ask` | brings a question in as convener and returns at once with its `asked_seq` |
 | `outcome` | waits up to ~50 s per call; once the voices are done (a few minutes), decided or not, the result, each voice's position, what is open, the votes; until then, progress |
 | `say` | drops a thought in without waiting |
 | `read_stream` | the thoughts after a given `seq` |
 | `list_voices` | the voices, whether each is forming a thought, its last listen |
 
-Then, in Claude Code: "ask polyphony whether I should send out my resume tomorrow morning or go
-play badminton". `python -m polyphony.mcp_servers.mind --http` serves streamable HTTP on
+Then, in Claude Code: "ask polyphony whether we should ship the beta this Friday or wait a week". `python -m polyphony.mcp_servers.mind --http` serves streamable HTTP on
 127.0.0.1:8001 instead of stdio.
 
 **No auth.** The HTTP API (via Compose) and the MCP HTTP transport listen on `127.0.0.1` only.
@@ -193,12 +200,13 @@ repetition, voice fidelity, engagement and convergence.
 
 | | |
 |---|---|
-| `POST /thoughts` | `{content}`: a thought from conscious (or `kind: "world"`) |
+| `POST /thoughts` | `{content}`: a thought from convener (or `kind: "world"`) |
 | `GET /thoughts?after=&limit=` · `GET /stream?after=` | the record; SSE replay then live |
 | `GET /listens` | every listen, spoken or rested |
-| `GET /cadences/running` | votes under way (the page's "voting" card) |
-| `GET /cadence/{id}` | a vote the clerk called: question, options, weights, votes, result |
-| `GET /frame` | what this mind is (read-only) |
+| `GET /cadences/running` | votes under way (the page's "voting" card); several can run at once |
+| `GET /investigations` | tasks voices handed the investigator, with their status |
+| `GET /cadence/{id}` | a vote the secretary called: question, options, weights, votes, result |
+| `GET /frame` | what this room is (read-only) |
 | `GET /digests` | outcome summaries (written after 90 s of quiet) |
 | `POST /pause` · `POST /resume` · `GET /pause` | stop / restart everything that calls a model (the **Stop all** button) |
 | `GET /settings` | provider, API key, listen and speak models, monitoring charts |
@@ -213,6 +221,7 @@ TEST_DATABASE_URL=postgresql+asyncpg://postgres@localhost:5432/polyphony_test \
 TEST_REDIS_URL=redis://localhost:6379/15 pytest
 ```
 
-Real PostgreSQL and Redis, a scripted fake model, a fake MCP client.
+Real PostgreSQL and Redis, a scripted fake model, a fake MCP client. Crash tests kill votes
+mid-round and between a round's answers and its checkpoint, and resume them.
 
 MIT

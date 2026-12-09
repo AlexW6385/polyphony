@@ -53,7 +53,10 @@ def test_voice_without_front_matter():
 
 def test_normalize_decision_is_lenient():
     d = normalize_decision({"speak": "yes", "pause_seconds": "3"})
-    assert d == {"speak": True, "mood": "", "reason": "", "pause_seconds": 3.0}
+    assert d == {"speak": True, "mood": "", "reason": "", "pause_seconds": 3.0,
+                 "want_vote": False, "ask": ""}
+    d = normalize_decision({"speak": False, "want_vote": "true", "ask": "  look up X  "})
+    assert d["want_vote"] is True and d["ask"] == "look up X"
 
 def test_average_weights_normalises():
     names = ["a", "b"]
@@ -120,12 +123,12 @@ def test_fingerprints_match_on_url_or_title():
 
 def test_render_marks_self_and_kinds():
     recent = [
-        {"seq": 1, "author": "conscious", "kind": "conscious", "content": "hi", "mood": None},
+        {"seq": 1, "author": "convener", "kind": "convener", "content": "hi", "mood": None},
         {"seq": 2, "author": "rest", "kind": "voice", "content": "tired", "mood": "flat"},
     ]
     listens = {"rest": {"speak": False, "mood": "tired", "reason": "third loop", "trigger_seq": 2}}
     out = prompts.render(recent, [], listens, ["make"], "rest", voice_text="**Wants** — rest.")
-    assert "[1] conscious: hi" in out
+    assert "[1] convener: hi" in out
     assert "[2] rest (flat): tired" in out  # the stream is the same for every voice
     assert "rest (you): quiet — tired (at [2])" in out
     assert 'Your name is "rest"' in out.split(CACHE_BREAK)[1]
@@ -320,7 +323,7 @@ async def test_mcp_ask_returns_at_once_and_outcome_once_the_digest_lands(monkeyp
 
     def handler(req: httpx.Request) -> httpx.Response:
         if req.method == "POST":
-            assert json.loads(req.content)["kind"] == "conscious"
+            assert json.loads(req.content)["kind"] == "convener"
             return httpx.Response(201, json={"seq": 10})
         assert req.url.params["after"] == "10"
         return httpx.Response(200, json=later)

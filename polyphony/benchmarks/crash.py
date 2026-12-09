@@ -8,9 +8,15 @@ cadence ends resolved, with every voice's vote, and exactly one result thought
 in the stream. We also count model calls: a cadence needs one per voice per
 round (2 x voices); anything above that is work redone because of the crash.
 
+With `--parallel K`, each trial runs K cadences at once while a scripted discussion
+keeps appending to the stream, kills the process mid-way, and passes only if all K
+resume to a correct result; it also checks that every cadence kept the snapshot it was
+called at and that the discussion went on during the votes.
+
 No real model calls; needs PostgreSQL and Redis.
 
     python scripts/bench.py crash --trials 50
+    python scripts/bench.py crash --trials 50 --parallel 4
 """
 
 from __future__ import annotations
@@ -66,8 +72,8 @@ def settings_for(db_url: str, redis_url: str) -> Settings:
     return Settings(database_url=db_url, redis_url=redis_url,
                     listen_provider="scripted", listen_model="scripted",
                     speak_provider="scripted", speak_model="scripted",
-                    mind_dir=Path("/nonexistent-mind"), namespace=NAMESPACE,
-                    run_senses=False, run_digest=False, run_clerk=False, run_memory=False,
+                    room_dir=Path("/nonexistent-mind"), namespace=NAMESPACE,
+                    run_senses=False, run_digest=False, run_secretary=False, run_investigator=False, run_memory=False,
                     pause_scale=0.0, _env_file=None)
 
 
@@ -94,8 +100,9 @@ async def _reset(db_url, redis_url) -> None:
     await engine.dispose()
 
 
-async def child(db_url: str, redis_url: str, cadence_id: int, log_path: str, seed: int) -> None:
-    """Run one cadence from the start; the parent kills this process mid-way."""
+async def child(db_url: str, redis_url: str, cadence_ids: str, log_path: str, seed: int) -> None:
+    """Run the cadences from the start, side by side, while the discussion goes on; the
+    parent kills this process mid-way."""
     from .. import cadence_graph
 
     llm.register_provider("scripted", lambda base_url, api_key: ScriptedProvider(log_path,
@@ -104,14 +111,30 @@ async def child(db_url: str, redis_url: str, cadence_id: int, log_path: str, see
     engine, r, stream = await _open(db_url, redis_url)
     await cadence_graph.setup(db_url)
     Path(log_path + ".started").touch()  # start-up done; the parent's kill clock starts now
-    await cadence_graph.start(stream, settings, cadence_id, "Which?", ["a", "b"], "bench")
+    ids = [int(x) for x in cadence_ids.split(",")]
+
+    async def talk() -> None:
+        i = 0
+        while True:
+            await stream.append(f"v{i % VOICES}", "voice", f"still talking {i}")
+            i += 1
+            await asyncio.sleep(0.02)
+
+    talker = asyncio.create_task(talk()) if len(ids) > 1 else None
+    await asyncio.gather(*(cadence_graph.start(stream, settings, cid, f"Which {cid}?", ["a", "b"],
+                                               "bench") for cid in ids))
+    if talker:
+        talker.cancel()
     await cadence_graph.shutdown()
 
 
 @dataclass
 class CrashResult:
     trials: int = 0
+    parallel: int = 1
     resumed_ok: int = 0
+    snapshot_changed: int = 0
+    talk_during_votes: list[int] = field(default_factory=list)
     killed_mid_run: int = 0
     duplicate_records: int = 0
     missing_votes: int = 0
@@ -126,41 +149,47 @@ class CrashResult:
     @property
     def mid_round(self) -> list[int]:
         """Extra calls in trials killed while a round was in progress (not on a boundary)."""
+        if self.parallel > 1:
+            return []
         return [e for e, c in zip(self.extra_calls, self.calls_before_kill)
                 if c % VOICES != 0]
 
 
 async def run(db_url: str, redis_url: str, trials: int = 50, seed: int = 0,
-              kill_window: float = 0.6) -> CrashResult:
+              kill_window: float = 0.6, parallel: int = 1) -> CrashResult:
     from .. import cadence, cadence_graph
 
     rng = random.Random(seed)
     await _reset(db_url, redis_url)
     settings = settings_for(db_url, redis_url)
-    res = CrashResult()
+    res = CrashResult(parallel=parallel)
+    if parallel > 1:
+        kill_window *= 1.5  # several cadences share the scripted model's pace
     tmp = Path(os.environ.get("TMPDIR", "/tmp")) / "polyphony-crash"
     tmp.mkdir(parents=True, exist_ok=True)
     for t in range(trials):
         engine, r, stream = await _open(db_url, redis_url)
-        cid = await cadence.create_cadence(stream, "Which?", ["a", "b"], "bench", "running")
+        as_of = await stream.last_seq()
+        cids = [await cadence.create_cadence(stream, f"Which {k}?", ["a", "b"], "bench", "running",
+                                             as_of) for k in range(parallel)]
         log_path = tmp / f"child-{t}.log"
         log_path.unlink(missing_ok=True)
         Path(str(log_path) + ".started").unlink(missing_ok=True)
         proc = subprocess.Popen(
             [sys.executable, "-m", "polyphony.benchmarks.crash", "child", db_url, redis_url,
-             str(cid), str(log_path), str(seed * 1000 + t)],
+             ",".join(map(str, cids)), str(log_path), str(seed * 1000 + t)],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         started = Path(str(log_path) + ".started")
-        started.unlink(missing_ok=True)
         while not started.exists() and proc.poll() is None:
             await asyncio.sleep(0.01)
-        # the cadence itself takes ~0.3-0.6 s; kill anywhere in that span
+        # one cadence takes ~0.3-0.6 s; kill anywhere in that span
         await asyncio.sleep(rng.uniform(0.0, kill_window))
         if proc.poll() is None:
             proc.send_signal(signal.SIGKILL)
             res.killed_mid_run += 1
         proc.wait()
         child_calls = len(log_path.read_text().splitlines()) if log_path.exists() else 0
+        talked = await stream.last_seq() - as_of  # thoughts appended while the votes ran
 
         # restart: resume every cadence left running, like main.py on boot
         provider = ScriptedProvider(None, seed=t)
@@ -169,29 +198,37 @@ async def run(db_url: str, redis_url: str, trials: int = 50, seed: int = 0,
         await cadence_graph.resume_unfinished(stream, settings)
         await cadence_graph.shutdown()
 
-        async with stream.sessions() as s:
-            row = await s.get(Cadence, cid)
-            records = await s.scalar(
-                select(func.count()).select_from(Thought)
-                .where(Thought.kind == "cadence",
-                       Thought.meta["cadence_id"].as_integer() == cid))
-        votes = (row.votes or {}) if row else {}
-        ok = row is not None and row.status == "resolved" and records == 1 \
-            and len(votes) == VOICES
+        all_ok = True
+        for cid in cids:
+            async with stream.sessions() as s:
+                row = await s.get(Cadence, cid)
+                records = await s.scalar(
+                    select(func.count()).select_from(Thought)
+                    .where(Thought.kind == "cadence",
+                           Thought.meta["cadence_id"].as_integer() == cid))
+            votes = (row.votes or {}) if row else {}
+            snap_ok = row is not None and row.as_of_seq == as_of
+            ok = row is not None and row.status == "resolved" and records == 1 \
+                and len(votes) == VOICES and snap_ok
+            res.duplicate_records += int(records > 1)
+            res.missing_votes += int(len(votes) < VOICES)
+            res.snapshot_changed += int(not snap_ok)
+            if not ok:
+                all_ok = False
+                res.failures.append({"trial": t, "cadence": cid,
+                                     "status": row.status if row else None,
+                                     "records": records, "votes": len(votes)})
         res.trials += 1
-        res.resumed_ok += int(ok)
-        res.duplicate_records += int(records > 1)
-        res.missing_votes += int(len(votes) < VOICES)
-        res.extra_calls.append(child_calls + provider.calls - 2 * VOICES)
+        res.resumed_ok += int(all_ok)
+        res.extra_calls.append(child_calls + provider.calls - 2 * VOICES * parallel)
         res.calls_before_kill.append(child_calls)
-        if not ok:
-            res.failures.append({"trial": t, "status": row.status if row else None,
-                                 "records": records, "votes": len(votes)})
+        if parallel > 1:
+            res.talk_during_votes.append(talked)
         await r.aclose()
         await engine.dispose()
     return res
 
 
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "child":
-    _, _, db, rd, cid, lp, sd = sys.argv
-    asyncio.run(child(db, rd, int(cid), lp, int(sd)))
+    _, _, db, rd, cids, lp, sd = sys.argv
+    asyncio.run(child(db, rd, cids, lp, int(sd)))

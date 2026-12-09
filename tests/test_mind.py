@@ -1,7 +1,7 @@
 """End-to-end behaviour with real PostgreSQL/Redis and a scripted model.
 
 The fake model plays the part of judgement: a voice speaks once after the
-conscious part drops a thought in, then gets bored. That the mind then goes quiet
+convener part drops a thought in, then gets bored. That the mind then goes quiet
 is the point — there is no counter or cap in the code.
 """
 
@@ -27,20 +27,20 @@ def stream_lines(user: str) -> list[str]:
 
 
 def polite_script():
-    """Speak once per new conscious thought, then get bored."""
+    """Speak once per new convener thought, then get bored."""
 
     async def script(system, user, json):
         me = voice_name(user)
         if "Right now you are only listening" in system:
             lines = stream_lines(user)
-            last_conscious = max((i for i, l in enumerate(lines) if "] conscious:" in l), default=-1)
+            last_conscious = max((i for i, l in enumerate(lines) if "] convener:" in l), default=-1)
             spoke_since = any(f"] {me}:" in l or f"] {me} (" in l
                               for l in lines[last_conscious + 1:])
             if last_conscious >= 0 and not spoke_since:
                 return _j(speak=True, mood="curious", reason="new thought", pause_seconds=0)
             return _j(speak=False, mood="bored", reason="said my piece", pause_seconds=0)
         if "You decided to speak" in system:
-            topic = [l for l in stream_lines(user) if "] conscious:" in l][-1].split(": ", 1)[1]
+            topic = [l for l in stream_lines(user) if "] convener:" in l][-1].split(": ", 1)[1]
             return f"{me} thinks about: {topic}"
         raise AssertionError("unexpected prompt")
 
@@ -87,7 +87,7 @@ async def mind(stream, settings, fake):
 
 
 async def test_voices_speak_and_the_mind_goes_quiet(stream, mind, fake):
-    await stream.append("conscious", "conscious", "should I take the specialization?")
+    await stream.append("convener", "convener", "should I take the specialization?")
     ts = await wait_quiet(stream)
     voices = [t for t in ts if t["kind"] == "voice"]
     assert sorted(t["author"] for t in voices) == ["make", "rest", "ride"]
@@ -100,9 +100,9 @@ async def test_voices_speak_and_the_mind_goes_quiet(stream, mind, fake):
 
 
 async def test_second_topic_mid_discussion(stream, mind, fake):
-    await stream.append("conscious", "conscious", "first topic")
+    await stream.append("convener", "convener", "first topic")
     await asyncio.sleep(0.3)
-    await stream.append("conscious", "conscious", "unrelated second topic")
+    await stream.append("convener", "convener", "unrelated second topic")
     ts = await wait_quiet(stream)
     assert any("second topic" in t["content"] for t in ts if t["kind"] == "voice")
 
@@ -119,7 +119,7 @@ async def test_voice_added_through_api_starts_listening(stream, settings, mind, 
         assert "learn" in mind.voices
         await asyncio.sleep(0.3)
         r = await c.post("/thoughts", json={"content": "a question for everyone"})
-        assert r.status_code == 200 and r.json()["kind"] == "conscious"
+        assert r.status_code == 200 and r.json()["kind"] == "convener"
         ts = await wait_quiet(stream)
         assert "learn" in {t["author"] for t in ts}
         voices = (await c.get("/voices")).json()
@@ -152,7 +152,6 @@ def vote_script(supports):
 async def test_cadence_with_options(stream, settings, fake):
     await add_voices(stream, "ride", "rest")
     fake.script = vote_script({"ride": ["A", "C"], "rest": ["B"]})
-    assert await stream.claim_cadence()
     out = await cad.run_cadence(stream, settings, "Tomorrow?", ["ride", "study", "ride, then study"])
     assert out["status"] == "resolved" and out["options"][2] == "ride, then study"
     assert out["result"]["shares"] == [pytest.approx(0.75), pytest.approx(0.25), pytest.approx(0.75)]
@@ -163,49 +162,50 @@ async def test_cadence_with_options(stream, settings, fake):
     assert not await stream.cadence_running()
 
 
-async def test_clerk_calls_a_vote_when_due(stream, settings, fake):
-    from polyphony import clerk as clerk_mod
+async def test_secretary_calls_a_vote_when_due(stream, settings, fake):
+    from polyphony import secretary as secretary_mod
 
     await add_voices(stream, "ride", "rest")
     votes = vote_script({"ride": ["A"], "rest": ["A"]})
 
     async def script(system, user, json):
-        if "You are the clerk" in system:
+        if "You are the secretary" in system:
             assert "still going" in system  # the every-15 check, mid-discussion
             return _j(call_vote=True, question="Tomorrow?", options=["ride", "study"])
         return await votes(system, user, json)
 
     fake.script = script
-    clerk = clerk_mod.Clerk(stream, settings)
-    await stream.append("conscious", "conscious", "ride or study tomorrow?")
-    assert not await clerk.tick()  # first look only marks where it starts
-    for i in range(clerk_mod.CHECK_EVERY - 1):
+    secretary = secretary_mod.Secretary(stream, settings)
+    await stream.append("convener", "convener", "ride or study tomorrow?")
+    assert not await secretary.tick()  # first look only marks where it starts
+    for i in range(secretary_mod.CHECK_EVERY - 1):
         await stream.append("ride", "voice", f"point {i}")
-        assert not await clerk.tick()  # not quiet, not 15 new yet
+        assert not await secretary.tick()  # not quiet, not 15 new yet
     await stream.append("rest", "voice", "last point")
-    assert await clerk.tick()  # 15 new thoughts: checked, and a vote ran
+    assert await secretary.tick()  # CHECK_EVERY new thoughts: checked, and a vote opened
+    await secretary.settle()  # the vote runs in the background
     last = (await stream.thoughts())[-1]
     assert last["kind"] == "cadence" and "DECIDED: A. ride" in last["content"]
-    assert not await clerk.tick()  # nothing new since
+    assert not await secretary.tick()  # nothing new since
 
-    # quiet after new talk also triggers a check; the clerk may decline to call a vote
+    # quiet after new talk also triggers a check; the secretary may decline to call a vote
     async def no_vote(system, user, json):
-        assert "You are the clerk" in system and "fallen quiet" in system
+        assert "You are the secretary" in system and "fallen quiet" in system
         return _j(call_vote=False, question="", options=[])
 
     fake.script = no_vote
     await stream.append("ride", "voice", "one more thing")
-    monkey = clerk_mod.QUIET_SECONDS
-    clerk_mod.QUIET_SECONDS = 0
+    monkey = secretary_mod.QUIET_SECONDS
+    secretary_mod.QUIET_SECONDS = 0
     try:
-        assert await clerk.tick()
+        assert await secretary.tick()
     finally:
-        clerk_mod.QUIET_SECONDS = monkey
+        secretary_mod.QUIET_SECONDS = monkey
     assert (await stream.thoughts())[-1]["kind"] == "voice"  # no vote this time
 
 
-async def test_clerk_declining_mid_discussion_still_checks_once_quiet(stream, settings, fake):
-    from polyphony import clerk as clerk_mod
+async def test_secretary_declining_mid_discussion_still_checks_once_quiet(stream, settings, fake):
+    from polyphony import secretary as secretary_mod
 
     seen = []
 
@@ -214,36 +214,73 @@ async def test_clerk_declining_mid_discussion_still_checks_once_quiet(stream, se
         return _j(call_vote=False, question="", options=[])
 
     fake.script = script
-    clerk = clerk_mod.Clerk(stream, settings)
-    await stream.append("conscious", "conscious", "which one?")
-    assert not await clerk.tick()
-    for i in range(clerk_mod.CHECK_EVERY):
+    secretary = secretary_mod.Secretary(stream, settings)
+    await stream.append("convener", "convener", "which one?")
+    assert not await secretary.tick()
+    for i in range(secretary_mod.CHECK_EVERY):
         await stream.append("ride", "voice", f"point {i}")
-    assert await clerk.tick() and seen == ["still going"]  # declined mid-discussion
-    monkey = clerk_mod.QUIET_SECONDS
-    clerk_mod.QUIET_SECONDS = 0
+    assert await secretary.tick() and seen == ["still going"]  # declined mid-discussion
+    monkey = secretary_mod.QUIET_SECONDS
+    secretary_mod.QUIET_SECONDS = 0
     try:
-        assert await clerk.tick()  # nothing new, but the quiet check has not run yet
-        assert not await clerk.tick()  # and it runs only once
+        assert await secretary.tick()  # nothing new, but the quiet check has not run yet
+        assert not await secretary.tick()  # and it runs only once
     finally:
-        clerk_mod.QUIET_SECONDS = monkey
+        secretary_mod.QUIET_SECONDS = monkey
     assert seen == ["still going", "over"]
 
 
-async def test_clerk_waits_while_a_vote_is_under_way(stream, settings, fake):
-    from polyphony import clerk as clerk_mod
+async def test_secretary_opens_votes_side_by_side_but_never_twice(stream, settings, fake):
+    from polyphony import secretary as secretary_mod
 
     await add_voices(stream, "ride", "rest")
+    gate = asyncio.Event()
+    questions = iter(["Ride tomorrow?", "ride tomorrow ?", "Eat out tonight?", "Read first?"])
 
     async def script(system, user, json):
-        return _j(call_vote=True, question="Tomorrow?", options=["ride", "study"])
+        if "You are the secretary" in system:
+            return _j(call_vote=True, question=next(questions), options=["yes", "no"])
+        await gate.wait()  # hold every vote open until the test lets them finish
+        if "First round: standing" in system:
+            return _j(weights={"ride": {"weight": 0.5, "why": "-"}, "rest": {"weight": 0.5, "why": "-"}})
+        return _j(support=["A"], reason="-")
 
     fake.script = script
-    assert await stream.claim_cadence()  # something is already under way
-    assert await clerk_mod.Clerk(stream, settings).check() is None
-    assert not [t for t in await stream.thoughts() if t["kind"] == "cadence"]
-    await stream.release_cadence()
+    settings.max_open_votes = 2
+    secretary = secretary_mod.Secretary(stream, settings)
+    await stream.append("convener", "convener", "plans?")
+    first = await secretary.check(wait=False)
+    assert first["status"] == "running"
+    assert await secretary.check(wait=False) is None  # the same question, worded differently
+    second = await secretary.check(wait=False)
+    assert second["resolution"] == "Eat out tonight?"  # a different question opens alongside
+    assert await secretary.check(wait=False) is None  # at the cap of two open votes
+    await stream.append("ride", "voice", "talk goes on while the votes run")
+    gate.set()
+    await secretary.settle()
+    results = [t for t in await stream.thoughts() if t["kind"] == "cadence"]
+    assert sorted(t["meta"]["question"] for t in results) == ["Eat out tonight?", "Ride tomorrow?"]
     assert not await stream.cadence_running()
+
+
+async def test_a_vote_reads_the_stream_as_it_was_when_called(stream, settings, fake):
+    await add_voices(stream, "ride", "rest")
+    await stream.append("convener", "convener", "ride tomorrow?")
+    as_of = await stream.last_seq()
+    await stream.append("rest", "voice", "SAID AFTER THE VOTE WAS CALLED")
+    seen = []
+
+    async def script(system, user, json):
+        seen.append(user)
+        if "First round: standing" in system:
+            return _j(weights={"ride": {"weight": 0.5, "why": "-"}, "rest": {"weight": 0.5, "why": "-"}})
+        return _j(support=["A"], reason="-")
+
+    fake.script = script
+    out = await cad.run_cadence(stream, settings, "Ride?", ["yes", "no"], as_of_seq=as_of)
+    assert out["as_of_seq"] == as_of and out["status"] == "resolved"
+    assert len(seen) == 4 and all("ride tomorrow?" in u for u in seen)
+    assert not any("SAID AFTER" in u for u in seen)
 
 
 class FakeMCP:
@@ -300,7 +337,7 @@ async def test_sense_reads_feeds_and_appends_world_thought_once(stream, settings
 async def test_digest_summarises_and_does_not_wake_voices(stream, mind, fake, settings):
     from polyphony.digest import write_digest
 
-    await stream.append("conscious", "conscious", "should I move?")
+    await stream.append("convener", "convener", "should I move?")
     await wait_quiet(stream)
     n_listens = len(await stream.listens())
     base = fake.script
@@ -341,7 +378,7 @@ async def test_sse_replays_and_streams(stream, settings, fake):
 
     import uvicorn
 
-    await stream.append("conscious", "conscious", "before")
+    await stream.append("convener", "convener", "before")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -368,7 +405,7 @@ async def test_sse_replays_and_streams(stream, settings, fake):
             if got:
                 break
             await asyncio.sleep(0.05)
-        await stream.append("conscious", "conscious", "after")
+        await stream.append("convener", "convener", "after")
         await asyncio.wait_for(task, 10)
         assert got == ["before", "after"]
     finally:
@@ -380,7 +417,7 @@ async def test_api_validation(stream, settings, fake):
     app = create_app(stream, settings)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         assert (await c.post("/voices", json={"name": "Bad Name", "text": "x"})).status_code == 422
-        assert (await c.post("/voices", json={"name": "conscious", "text": "x"})).status_code == 422
+        assert (await c.post("/voices", json={"name": "convener", "text": "x"})).status_code == 422
         assert (await c.post("/thoughts", json={"content": "x", "kind": "voice"})).status_code == 422
         r = await c.post("/senses", json={"name": "s", "instruction": "x", "daily_at": "4:05"})
         assert r.json()["daily_at"] == "04:05" and r.json()["enabled"] is True
@@ -460,7 +497,7 @@ async def test_jev_card_switch_needs_a_key_and_works_before_any_model_is_saved(
 
 
 async def test_running_vote_is_listed_for_the_page_until_resolved(stream, settings, fake):
-    cid = await cad.create_cadence(stream, "Which one?", ["a", "b"], "clerk", "running")
+    cid = await cad.create_cadence(stream, "Which one?", ["a", "b"], "secretary", "running")
     app = create_app(stream, settings)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         [r] = (await c.get("/cadences/running")).json()

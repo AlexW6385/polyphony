@@ -16,8 +16,8 @@ hit across voices and across calls:
 The stream uses absolute times (and its window moves in steps of `WINDOW_STEP`), so a
 new thought only appends to the cached prefix instead of changing it.
 
-The frame is the only place that says what this polyphony *is*. Engine text is
-framing-neutral: it never mentions minds, heads, people or groups.
+The frame is the only place that says what this polyphony *is* (a group's meeting room, or
+the voices of one mind). Engine text is framing-neutral: it never says which.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .frame import CONSCIOUS, Frame
+from .frame import CONVENER, Frame
 from .llm import CACHE_BREAK, CHUNK
 
 WINDOW_KEEP = 40  # the stream shows at least this many recent thoughts...
@@ -73,12 +73,13 @@ recapping who said what or by remarking on the last thought (that it helps, that
 things); just answer it. Do not quote other thoughts. Let small details go, and bring up the
 time of day only when it matters to the question. Like anyone in a conversation you can tire of
 a thread: when it has turned to fine points of method or is going round, let it rest; not every
-thought needs an answer. Pay attention to what conscious says: it is the
-person themself, so don't pass over it as ordinary talk. A [cadence] thought records a vote:
-what it decided is settled, so neither argue it again nor repeat it. Say things plainly,
-without sentiment or imagery. Do not invent facts about the person (what they did, own, said or
-plan) that are not in the stream; general knowledge is yours to use, so give concrete examples
-and names rather than sending the question back."""
+thought needs an answer. Pay attention to what the convener says: they brought the matter in,
+so don't pass over it as ordinary talk. A [cadence] thought records a vote: what it decided is
+settled, so neither argue it again nor repeat it. A [report] is what the investigator found
+for a task one of you gave it: facts to argue from, not a view. Say things plainly, without
+sentiment or imagery. Do not invent facts about the convener or anyone else (what they did,
+own, said or plan) that are not in the stream; general knowledge is yours to use, so give
+concrete examples and names rather than sending the question back."""
 
 # --------------------------------------------------------------------------- listen
 
@@ -90,10 +91,19 @@ Others listening or forming a thought right now is not a reason to stay quiet: t
 themselves, not for you. Use pause_seconds only if you want to hear them first in order to
 answer them. If all you would add is a repeat of what is already there, staying quiet is fine.
 
+Two more things you can do, whether or not you speak. If you think the discussion has reached a
+point where something should be settled by a vote now, set want_vote; the secretary sees every
+voice's answer and calls a vote when enough of you want one and it agrees. If you need
+something looked up, checked or worked out before you can judge (a fact, a figure, a
+comparison), hand it to the investigator as ask: one concrete task in one sentence. Its report
+will appear in the stream. Leave ask empty when nothing needs finding out, or when a task like
+it is already under way.
+
 Reply with one JSON object and nothing else:
 {{"speak": true|false, "mood": "one or two words", "reason": "one short sentence",
- "pause_seconds": seconds to wait before speaking (0-60)}}
-Write mood and reason in the language of the stream."""
+ "pause_seconds": seconds to wait before speaking (0-60), "want_vote": true|false,
+ "ask": "a task for the investigator, or empty"}}
+Write mood, reason and ask in the language of the stream."""
 
 LISTEN_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -102,8 +112,10 @@ LISTEN_SCHEMA: dict[str, Any] = {
         "mood": {"type": "string"},
         "reason": {"type": "string"},
         "pause_seconds": {"type": "number"},
+        "want_vote": {"type": "boolean"},
+        "ask": {"type": "string"},
     },
-    "required": ["speak", "mood", "reason", "pause_seconds"],
+    "required": ["speak", "mood", "reason", "pause_seconds", "want_vote", "ask"],
 }
 
 # --------------------------------------------------------------------------- speak
@@ -112,8 +124,8 @@ SPEAK_ENGINE = f"""\
 {_ENGINE_COMMON}
 
 You decided to speak. Say what you want to say, as yourself, the way you would say it out loud:
-one short paragraph, at most four sentences. You are part of the person, so "I" is the person; never
-address them as "you". Output only the thought, without your name in front and without notes
+one short paragraph, at most four sentences. Speak in the person the frame gives you. Output
+only the thought, without your name in front and without notes
 about your reasoning. The stream may have moved while you waited: if what you meant to say has
 been said, answer what was said instead (push back, sharpen it, or add what it missed), and if
 nothing new is left, output nothing."""
@@ -161,8 +173,8 @@ def _at(created_at: str | None, tz: str) -> str:
 def _thought_line(t: dict[str, Any], tz: str = "UTC") -> str:
     author = t["author"]
     kind = t["kind"]
-    if kind == "conscious":
-        tag, author = "", CONSCIOUS
+    if kind == "convener":
+        tag, author = "", CONVENER
     elif kind != "voice":
         tag = f"[{kind}] "
     else:
@@ -184,6 +196,7 @@ def render(
     tz: str = "UTC",
     listening: list[str] | None = None,
     memories: list[dict[str, Any]] | None = None,
+    investigations: list[dict[str, Any]] | None = None,
 ) -> str:
     """The user message: the stream (shared, cached) then what is particular to this call."""
     stream = ["## The stream (oldest first)\n"]
@@ -219,6 +232,11 @@ def render(
         others_listening = [v for v in listening if v != me]
         tail.append(", ".join(others_listening) if others_listening else "(nobody)")
 
+    if investigations is not None:
+        tail.append("\n## With the investigator right now")
+        tail.extend([f'- for {t["requested_by"]}: {t["request"]}' for t in investigations]
+                    or ["(nothing)"])
+
     tail.append("\n## Forming a thought right now")
     others_forming = [f for f in forming if f != me]
     tail.append(", ".join(others_forming) if others_forming else "(nobody)")
@@ -233,9 +251,13 @@ def render(
 CADENCE_ENGINE = f"""\
 {_ENGINE_COMMON}
 
-A cadence is a vote: the clerk has put a question and its options to all voices. The voices
-first weigh each other for this question, then each says which options it supports. The result
-is recorded in the stream. What a cadence means is up to the frame."""
+A cadence is a vote: the secretary has put a question and its options to all voices. It runs in
+two rounds. First every voice weighs every voice for this question, so whoever knows the matter
+best or has the most at stake counts for more; the weights are averaged. Then each voice says
+which options it supports, and each option's support is the weighted share of the voices; the
+top option is decided at 60% or more. The vote is on the stream as it stood when it was called;
+the talk may go on while it runs. The result is recorded in the stream. What a cadence means is
+up to the frame."""
 
 
 def _letters(options: list[str]) -> str:
@@ -295,38 +317,46 @@ VOTE_SCHEMA: dict[str, Any] = {
 }
 
 
-# --------------------------------------------------------------------------- clerk
+# --------------------------------------------------------------------------- secretary
 
-CLERK_ENGINE = """\
-You are the clerk: not a voice, you never take part in the discussion. You read the stream and
-decide whether to settle something by a vote. If you call one, the question should be what
-conscious actually asked, and the options answers to it, drawn from what the voices proposed:
-as many as there are real alternatives, at least two (two can be yes and no), short, concrete
-and distinct from each other. When conscious asked which one to pick, the options are best the
-things to pick rather than steps like "look it up first". A vote is only for a decision
-conscious asked for. When conscious is asking for ideas, recommendations, views or why
-something is so, or the talk is open-ended, let it be, even if voices start proposing things to
-do. Leave alone what a [cadence] in the stream has already decided.
+SECRETARY_ENGINE = """\
+You are the secretary: the one who decides when the meeting settles something by a vote. You
+are not a voice and never argue a position. You read the stream and decide whether to call a
+vote. If you call one, the question should be what the convener actually asked, and the
+options answers to it, drawn from what the voices proposed: as many as there are real
+alternatives, at least two (two can be yes and no), short, concrete and distinct from each
+other. When the convener asked which one to pick, the options are best the things to pick
+rather than steps like "look it up first". A vote is only for a decision the convener asked
+for. When the convener is asking for ideas, recommendations, views or why something is so, or
+the talk is open-ended, let it be, even if voices start proposing things to do. Leave alone what a [cadence] in the stream has already decided. Votes still open are listed
+with the stream: never call one that asks the same thing as an open vote; a different question
+can be put to a vote while others are still running. You also see how many voices think a vote
+is due now. Take that into account, but the call is yours: a vote should settle something the
+discussion has actually prepared.
 Write in the language of the stream.
 
 Reply with one JSON object and nothing else:
 {"call_vote": true|false, "question": "the question to decide", "options": ["...", "..."]}"""
 
-# Why the clerk is looking now. Neither check should turn an open question into a verdict: a vote
-# is for a decision conscious actually asked for.
-CLERK_WHEN = {
+# Why the secretary is looking now. Neither check should turn an open question into a verdict: a vote
+# is for a decision the convener actually asked for.
+SECRETARY_WHEN = {
     "count": """\
 The discussion is still going. Call a vote only if it is going round in circles over a choice
-that conscious needs made; otherwise let the voices keep talking.""",
+that the convener needs made; otherwise let the voices keep talking.""",
+    "motion": """\
+Enough voices think a vote is due now. Call one if the discussion has prepared a real choice
+(the alternatives are on the table and the arguments made); decline if they are pushing a
+verdict on something that was only meant to be talked over, or that is not ripe yet.""",
     "quiet": """\
-The voices have fallen quiet. Call a vote only if conscious asked for a decision (to pick, to
+The voices have fallen quiet. Call a vote only if the convener asked for a decision (to pick, to
 choose, whether to do something) and the voices left real alternatives open, or disagree on it.
-Decline when conscious was asking for ideas, recommendations or views (even if the voices
+Decline when the convener was asking for ideas, recommendations or views (even if the voices
 narrowed them down or argued over which comes first), when it was only talk, or when a
 [cadence] already settled it.""",
 }
 
-CLERK_SCHEMA: dict[str, Any] = {
+SECRETARY_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "call_vote": {"type": "boolean"},
@@ -337,8 +367,35 @@ CLERK_SCHEMA: dict[str, Any] = {
 }
 
 
-def clerk_system(frame: Frame, when: str) -> str:
-    return _compose(frame, CLERK_ENGINE, CLERK_WHEN[when])
+def open_votes_block(open_votes: list[dict[str, Any]], want: int = 0, voices: int = 0) -> str:
+    lines = ["## Votes open right now (results not in yet)"]
+    lines += [f"- {v['resolution']} ({' / '.join(v['options'])})" for v in open_votes] or ["(none)"]
+    if voices:
+        lines.append(f"\n## Voices who think a vote is due now\n{want} of {voices}")
+    return "\n".join(lines)
+
+
+def secretary_system(frame: Frame, when: str) -> str:
+    return _compose(frame, SECRETARY_ENGINE, SECRETARY_WHEN[when])
+
+
+# --------------------------------------------------------------------------- investigator
+
+INVESTIGATOR_ENGINE = """\
+You are the investigator: not a voice, you never take part in the discussion. A voice handed you
+a task: look something up, check a claim, compare options or work something out, so that the
+discussion can go on from facts. Do the task and report what you found: plainly, briefly, with
+figures and names where they matter, and say where it came from when you searched. Say so
+when you could not find out, rather than guessing. No opinions on what to decide.
+Write in the language of the stream."""
+
+
+def investigator_system(frame: Frame) -> str:
+    return _compose(frame, INVESTIGATOR_ENGINE)
+
+
+def investigation_block(requested_by: str, request: str) -> str:
+    return f"## The task\nAsked by {requested_by}: {request}"
 
 
 # --------------------------------------------------------------------------- digest
@@ -351,7 +408,7 @@ the language of the stream, plainly and briefly. Be faithful to the stream; inve
 Reply with one JSON object and nothing else:
 {"decided": true if a decision was reached (by agreement or by a [cadence]), else false,
  "outcome": "the decision in one or two sentences, or where things stand if none",
- "question": "what the conscious part or the world brought in, in one line",
+ "question": "what the convener or the world brought in, in one line",
  "positions": [{"voice": "name", "view": "what is distinct about its view, one line"}, ...],
  "open": ["what is still open, one line each; empty if nothing"]}"""
 

@@ -1,12 +1,12 @@
-"""The frame: text saying what this mind is and how its voices relate.
+"""The frame: text saying what this room is and how its voices relate.
 
 It is placed first in every system prompt. Everything after it is engine text
 and is framing-neutral. The frame is part of the mechanism, not a setting: it is
 copied from `mind/frame.md` into the `frames` table on every start and is not
 editable from the page.
 
-The human participant is the conscious part of the mind: its thoughts are
-labelled `conscious` in every prompt.
+The human participant is the convener: they bring matters to the meeting, and their
+thoughts are labelled `convener` in every prompt.
 """
 
 from __future__ import annotations
@@ -19,13 +19,13 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from .db import FrameRow
 from .text import parse_front_matter
 
-CONSCIOUS = "conscious"  # the human's thoughts: their kind and author
+CONVENER = "convener"  # the human's thoughts: their kind and author
 FRAME_ROW = 1  # the frames table has one row
 
 DEFAULT_FRAME = """\
-You are one voice among several voices of one mind; they share one stream of thoughts and each
-decides for itself whether to add to it. The conscious part sometimes drops a thought in; the
-outside world comes in through sources it chose."""
+You are one member of a group meeting together; the members share one stream of discussion and
+each decides for themselves whether to add to it. The convener brings matters to the meeting;
+news from outside comes in through sources the group chose."""
 
 
 @dataclass(frozen=True)

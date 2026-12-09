@@ -7,14 +7,14 @@
 <style>
   :root {
     --bg: #f6f4ef; --panel: #fffdf8; --ink: #22201c; --muted: #7a756b; --line: #e3ddd0;
-    --accent: #3b5bdb; --conscious: #b8860b; --world: #2b8a3e; --cadence: #862e9c; --digest: #0b7285;
+    --accent: #3b5bdb; --convener: #b8860b; --world: #2b8a3e; --cadence: #862e9c; --digest: #0b7285;
     --quiet: #adb5bd; --speak: #3b5bdb;
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #16161a; --panel: #1e1e23; --ink: #e9e6df; --muted: #8e8a82; --line: #2e2e35;
-            --accent: #748ffc; --conscious: #f2c94c; --world: #69db7c; --cadence: #da77f2; --digest: #66d9e8;
+            --accent: #748ffc; --convener: #f2c94c; --world: #69db7c; --cadence: #da77f2; --digest: #66d9e8;
             --quiet: #5c636a; --speak: #748ffc; }
   }
   * { box-sizing: border-box; }
@@ -59,8 +59,8 @@
   .thought .meta { font-size: 12px; color: var(--muted); display: flex; gap: 8px; }
   .thought .who { font-weight: 600; color: var(--ink); }
   .thought .body { white-space: pre-wrap; margin-top: 2px; }
-  .thought.conscious .who { color: var(--conscious); }
-  .thought.conscious .body { font-weight: 500; }
+  .thought.convener .who { color: var(--convener); }
+  .thought.convener .body { font-weight: 500; }
   .thought.digest { margin: 10px 0; }
   .vote.digest-card { border-color: var(--digest); }
   .vote.digest-card .result.decided { border-left-color: var(--digest); }
@@ -234,9 +234,9 @@ function addThought(t) {
   const div = document.createElement("div");
   div.className = `thought ${t.kind}`;
   const url = t.meta && t.meta.url ? ` · <a href="${esc(t.meta.url)}" target="_blank" rel="noopener">source</a>` : "";
-  const human = t.kind === "conscious";
+  const human = t.kind === "convener";
   const kindTag = t.kind === "voice" || human ? "" : `<span>[${t.kind}]</span>`;
-  div.innerHTML = `<div class="meta"><span>#${t.seq}</span><span class="who">${esc(human ? "conscious" : t.author)}</span>
+  div.innerHTML = `<div class="meta"><span>#${t.seq}</span><span class="who">${esc(human ? "convener" : t.author)}</span>
       ${kindTag}${t.mood ? `<span>(${esc(t.mood)})</span>` : ""}<span>${time(t.created_at)}</span>${url}</div>` +
     (t.kind === "cadence" ? cadenceHtml(t) : t.kind === "digest" ? digestHtml(t)
       : `<div class="body">${esc(t.content)}</div>`);

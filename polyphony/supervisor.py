@@ -6,7 +6,7 @@ running and starts, stops, or restarts (text changed) the affected tasks. A
 frame edit changes every voice's fingerprint, so all voices restart with it.
 
 It also runs the edge components that are not per-row: the digester, the
-clerk (which calls votes) and the memory embedder. While everything is paused
+secretary (which calls votes) and the memory embedder. While everything is paused
 (`Stream.set_paused`) it runs nothing at all: every voice, sense and edge component is stopped until
 it is resumed.
 This is what makes "add a voice from the UI" work without a restart, and it
@@ -24,7 +24,8 @@ from sqlalchemy import select
 from . import runtime_config
 from .config import Settings
 from .db import SenseRow
-from .clerk import Clerk
+from .investigator import Investigator
+from .secretary import Secretary
 from .digest import Digester
 from .frame import get_frame
 from .sense import Sense, SenseSpec
@@ -113,9 +114,12 @@ class Supervisor:
         if self.settings.run_digest:
             self.edges.append(asyncio.create_task(Digester(self.stream, self.settings).run(),
                                                   name="digest"))
-        if self.settings.run_clerk:
-            self.edges.append(asyncio.create_task(Clerk(self.stream, self.settings).run(),
-                                                  name="clerk"))
+        if self.settings.run_investigator:
+            self.edges.append(asyncio.create_task(
+                Investigator(self.stream, self.settings).run(), name="investigator"))
+        if self.settings.run_secretary:
+            self.edges.append(asyncio.create_task(Secretary(self.stream, self.settings).run(),
+                                                  name="secretary"))
         if self.memory is not None and self.memory.enabled:
             self.edges.append(asyncio.create_task(self.memory.run(), name="embedder"))
 

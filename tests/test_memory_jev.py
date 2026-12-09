@@ -71,7 +71,7 @@ async def memory(stream, mem_settings):
 
 
 async def test_memory_recalls_related_older_thoughts_only(stream, memory):
-    await stream.append("conscious", "conscious", "cycling along the river trail this weekend")
+    await stream.append("convener", "convener", "cycling along the river trail this weekend")
     await stream.append("ride", "voice", "badminton with friends is also fun")
     await stream.append("rest", "voice", "the resume deadline is on monday")
     await stream.append("cadence", "cadence", "Cadence on: cycling river trail")  # not embedded
@@ -95,7 +95,7 @@ async def test_memory_recalls_related_older_thoughts_only(stream, memory):
 
 
 async def test_recall_is_cached_per_stream_state(stream, memory):
-    await stream.append("conscious", "conscious", "learn rust or go")
+    await stream.append("convener", "convener", "learn rust or go")
     await stream.append("ride", "voice", "rust is fun to learn")
     while await memory.embed_pending():
         pass
@@ -106,7 +106,7 @@ async def test_recall_is_cached_per_stream_state(stream, memory):
 
 
 async def test_changed_dimension_rebuilds_and_changed_model_reembeds(stream, memory, mem_settings):
-    await stream.append("conscious", "conscious", "hello there")
+    await stream.append("convener", "convener", "hello there")
     await memory.embed_pending()
     other = FakeEmbedder()
     other.model = "other-embed"
@@ -123,7 +123,7 @@ async def test_changed_dimension_rebuilds_and_changed_model_reembeds(stream, mem
 
 
 async def test_recall_never_raises_when_embedding_fails(stream, memory):
-    await stream.append("conscious", "conscious", "a")
+    await stream.append("convener", "convener", "a")
     await stream.append("ride", "voice", "b")
 
     async def broken(texts):
@@ -174,7 +174,7 @@ async def test_voice_marks_itself_listening_while_deciding(stream, settings, fak
         return '{"speak": false, "mood": "calm", "reason": "-", "pause_seconds": 0}'
 
     fake.script = script
-    await stream.append("conscious", "conscious", "hi")
+    await stream.append("convener", "convener", "hi")
     v = Voice(VoiceSpec("ride", "likes cycling"), stream, settings)
     await v.listen()
     assert seen == [["ride"]] and await stream.listening() == []
@@ -218,7 +218,7 @@ async def test_voice_listens_through_jev_and_falls_back_to_the_model(stream, set
 
     monkeypatch.setattr(jev, "ask", fake_ask)
     fake.script = None  # the listen model must not be called
-    await stream.append("conscious", "conscious", "should I go cycling?")
+    await stream.append("convener", "convener", "should I go cycling?")
     v = Voice(VoiceSpec("ride", "likes cycling"), stream, s, Frame(text="one mind"))
     d = await v.listen()
     assert d["speak"] is False and d["mood"] == "bored" and "0.10" in d["reason"]

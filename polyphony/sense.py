@@ -1,4 +1,4 @@
-"""A sense: a standing instruction plus the feeds the conscious part chose.
+"""A sense: a standing instruction plus the feeds the convener chose.
 
 Once a day at a fixed local time, a sense runs one workflow (sense_graph.py): read the feeds over
 MCP, let the model pick what matters, read the articles, summarise, and drop

@@ -76,15 +76,19 @@ def crash(args) -> None:
         return
     from polyphony.benchmarks import crash as c
 
-    r = asyncio.run(c.run(DB, REDIS, trials=args.trials))
+    r = asyncio.run(c.run(DB, REDIS, trials=args.trials, parallel=args.parallel))
     mid = r.mid_round
-    print(f"trials: {r.trials}, killed mid-run: {r.killed_mid_run}")
+    print(f"trials: {r.trials} ({r.parallel} cadence(s) each), killed mid-run: {r.killed_mid_run}")
     print(f"resumed to a correct result: {r.resumed_ok}/{r.trials}")
     print(f"duplicate result records: {r.duplicate_records}, missing votes: {r.missing_votes}")
     print(f"extra model calls per trial (avg): {r.avg_extra_calls:.2f}")
     if mid:
         print(f"killed mid-round: {len(mid)} trials, extra calls avg {sum(mid) / len(mid):.2f} "
               f"(a round is {c.VOICES} calls)")
+    if r.parallel > 1:
+        tdv = r.talk_during_votes
+        print(f"snapshot changed: {r.snapshot_changed}; thoughts appended while votes ran: "
+              f"avg {sum(tdv) / len(tdv):.1f}, min {min(tdv)}")
     if r.failures:
         print("failures:", r.failures)
 
@@ -130,6 +134,7 @@ def main() -> None:
     p = sub.add_parser("crash")
     p.add_argument("--trials", type=int, default=50)
     p.add_argument("--rev", help="run against an older commit for the 'before' numbers")
+    p.add_argument("--parallel", type=int, default=1, help="cadences per trial, run at once")
     p.set_defaults(fn=crash)
     p = sub.add_parser("cost")
     p.add_argument("--repeat", type=int, default=1)

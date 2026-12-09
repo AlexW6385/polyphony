@@ -31,6 +31,18 @@ STEPS: list[tuple[str, str]] = [
     ("drop keys (now frames, reseeded from mind/frame.md)", "DROP TABLE IF EXISTS keys"),
     ("drop senses.search (voices search when they speak)",
      "ALTER TABLE senses DROP COLUMN IF EXISTS search"),
+    ("cadences.as_of_seq", "ALTER TABLE cadences ADD COLUMN IF NOT EXISTS as_of_seq BIGINT"),
+    ("listens.want_vote",
+     "ALTER TABLE listens ADD COLUMN IF NOT EXISTS want_vote BOOLEAN NOT NULL DEFAULT false"),
+    ("listens.ask", "ALTER TABLE listens ADD COLUMN IF NOT EXISTS ask TEXT NOT NULL DEFAULT ''"),
+    ("the conscious part is now the convener (kind)",
+     "UPDATE thoughts SET kind = 'convener' WHERE kind = 'conscious'"),
+    ("the conscious part is now the convener (author)",
+     "UPDATE thoughts SET author = 'convener' WHERE author = 'conscious'"),
+    ("the clerk is now the secretary (cadences)",
+     "UPDATE cadences SET proposed_by = 'secretary' WHERE proposed_by = 'clerk'"),
+    ("the clerk is now the secretary (llm_calls)",
+     "UPDATE llm_calls SET purpose = 'secretary' WHERE purpose = 'clerk'"),
 ]
 
 

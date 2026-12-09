@@ -1,4 +1,4 @@
-# Senses: standing instructions plus the feeds the conscious part chose. Each runs once a
+# Senses: standing instructions plus the feeds the group chose. Each runs once a
 # day at `daily_at` (local time, TIMEZONE), reads the feeds over MCP, picks what matters,
 # reads it, and drops new items into the stream as `world` thoughts. Off by default:
 # enable one on the page, or run it once with "Run now". The DB is seeded from this file

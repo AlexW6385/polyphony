@@ -12,7 +12,7 @@ import sys
 import textwrap
 import urllib.request
 
-COLORS = {"conscious": "\033[33m", "world": "\033[32m", "cadence": "\033[35m", "voice": "\033[36m"}
+COLORS = {"convener": "\033[33m", "world": "\033[32m", "cadence": "\033[35m", "voice": "\033[36m"}
 RESET, DIM = "\033[0m", "\033[2m"
 
 

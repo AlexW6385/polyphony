@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from .config import Settings
 from .db import Base, init_db, make_engine, make_sessionmaker
-from .frame import CONSCIOUS
+from .frame import CONVENER
 from .stream import Stream
 
 log = logging.getLogger(__name__)
@@ -119,7 +119,7 @@ async def play(run: Run, seeds: list[str], *, idle: float = 20, timeout: float =
     try:
         await asyncio.sleep(1.0)  # let voices subscribe
         for s in seeds:
-            await run.stream.append(CONSCIOUS, "conscious", s)
+            await run.stream.append(CONVENER, "convener", s)
             if gap:
                 await asyncio.sleep(gap)
         return await wait_quiet(run.stream, idle=idle, timeout=timeout, max_thoughts=max_thoughts)

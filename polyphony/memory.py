@@ -1,6 +1,6 @@
 """Memory: older thoughts related to what is being said now, retrieved by meaning.
 
-    write   every voice / conscious / world thought -> embedding model -> thought_embeddings
+    write   every voice / convener / world thought -> embedding model -> thought_embeddings
             (a background task, never on the append path; it also backfills anything missing)
     recall  the last few thoughts of the shown window -> embedding model -> query vector
             -> pgvector nearest neighbours among thoughts OLDER than the window
@@ -35,7 +35,7 @@ from .stream import K_MEMORY, Stream
 log = logging.getLogger(__name__)
 
 TABLE = "thought_embeddings"
-KINDS = ("voice", "conscious", "world")  # what is worth remembering (not votes or digests)
+KINDS = ("voice", "convener", "world", "report")  # what is worth remembering (not votes or digests)
 EMBED_BATCH = 32
 POLL_SECONDS = 2.0
 CACHE_TTL = 600
@@ -254,7 +254,7 @@ class Memory:
         async with self.stream.sessions() as s:
             embedded = await s.scalar(text(f"SELECT count(*) FROM {TABLE}"))
             total = await s.scalar(text("SELECT count(*) FROM thoughts WHERE kind IN "
-                                        "('voice', 'conscious', 'world')"))
+                                        "('voice', 'convener', 'world', 'report')"))
         return {"enabled": True, "provider": self.settings.embed_provider, "model": self.model,
                 "dim": self.settings.embed_dim, "embedded": embedded, "pending": total - embedded,
                 "failing": self._failing}

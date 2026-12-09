@@ -7,6 +7,7 @@ need only PostgreSQL and Redis; `cost` and `evals-ab` call real models and cost 
 python scripts/bench.py ordering             # ordering under concurrent appends
 python scripts/bench.py crash --trials 50    # kill -9 during a vote, then resume
 python scripts/bench.py crash --trials 50 --rev <old-commit>   # the same, on older code
+python scripts/bench.py crash --trials 50 --parallel 4         # four votes at once, talk going on
 python scripts/bench.py cost --repeat 3      # listen gate and prompt caching, real models
 python scripts/bench.py evals-ab <rev-a> <rev-b>   # judge scores before/after a prompt change
 ```
@@ -31,7 +32,7 @@ order.
 | original (sequence only) | 58, 92, 98 | 11/11 every run | 0 |
 | ordered (advisory lock) | 0, 0, 0 | 0/11 | 0 |
 
-Cost of serializing appends, 11 writers and no readers: 472 → 404 appends/s. A live mind
+Cost of serializing appends, 11 writers and no readers: 472 → 404 appends/s. A live room
 appends a few thoughts per second at most.
 
 ## 2. Crash recovery of a vote (cadence)
@@ -54,7 +55,35 @@ crashed before its first checkpoint is restarted from its stored question.
 The same three failure modes are pinned by deterministic tests in `tests/test_recovery.py`;
 all four crash tests fail on the original code and pass now.
 
-## 3. Cost: listen gate and prompt caching (needs API keys)
+## 3. Crash recovery with several votes open at once
+
+Votes no longer stop the discussion, and the secretary can keep up to three open at once. Each
+trial now starts four votes side by side in the child process while a scripted discussion keeps
+appending to the stream, kills the child with SIGKILL at a random moment, and resumes. A trial is
+correct only if all four votes resolve with all 11 votes and one result each, and each vote still
+reads the stream as of the thought it was called at (its `as_of_seq`) even though the stream grew
+meanwhile.
+
+This found a bug the single-vote benchmark almost never hits. When every voice of a round had
+saved its answer (LangGraph pending writes) but the process died before the round's checkpoint
+was written, the saved state had no `next` step and the resume code took the vote for finished:
+it stayed "running" with no result, forever. With four votes sharing the checkpointer that window
+is wide. The fix: a vote is finished only when the state has neither a `next` step nor pending
+tasks; otherwise invoking applies the saved answers and goes on.
+
+| code | trials with all 4 votes resumed correctly (50 kills) | votes stuck | snapshot changed |
+|---|---|---|---|
+| before the fix | 29/50 | 31 of 200 | 0 |
+| current | 50/50 | 0 of 200 | 0 |
+
+The single-vote benchmark on the current code: 50/50, 0.12 extra calls per trial. The failure
+mode is pinned by `test_crash_after_a_round_answered_but_before_its_checkpoint`, which fails on
+the old check and passes now.
+
+## 4. Cost: listen gate and prompt caching (needs API keys)
+
+From the `/stats` page of real use (November 2026, real model calls): 744 listens, 16% of
+which decided to speak and went on to the speak model.
 
 `scripts/bench.py cost` runs the eval scenarios under three configurations and reads every
 model call from `llm_calls`: the design (cheap listen model, caching on), caching off, and the
@@ -62,7 +91,7 @@ speak model doing every listen. It reports calls, escalation rate (listens that 
 reply), input tokens, the share read from cache, listen latency and, with prices filled in
 `polyphony/benchmarks/prices.yaml`, cost. Not run yet.
 
-## 4. Eval scores before/after a prompt change (needs API keys)
+## 5. Eval scores before/after a prompt change (needs API keys)
 
 `scripts/bench.py evals-ab A B` runs every scenario at two commits and compares the judge's
 1–5 scores (outcome, repetition, voice fidelity, engagement, convergence). For the

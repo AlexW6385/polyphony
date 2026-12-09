@@ -28,7 +28,7 @@ settings = get_settings()
 mcp = FastMCP(
     "polyphony",
     instructions=("The inner voices of one person, sharing one stream of thoughts. `ask` brings a "
-                  "question in as the person's conscious part and returns at once; then call "
+                  "question in as the convener and returns at once; then call "
                   "`outcome` with its asked_seq, again and again, until finished is true (the "
                   "voices take a few minutes; each call waits up to about 50 s). `say` only drops "
                   "a thought in."),
@@ -46,13 +46,13 @@ OUTCOME_WAIT = 50  # seconds one `outcome` call waits at most: under any client'
 
 @mcp.tool()
 async def ask(question: str) -> dict[str, Any]:
-    """Bring a question in as conscious. Returns at once with its `asked_seq`.
+    """Bring a question in as convener. Returns at once with its `asked_seq`.
 
     The voices then discuss it on their own, usually for a few minutes. Call
     `outcome(asked_seq)` until it says `finished`.
     """
     async with _client() as c:
-        r = await c.post("/thoughts", json={"content": question, "kind": "conscious"})
+        r = await c.post("/thoughts", json={"content": question, "kind": "convener"})
         r.raise_for_status()
         asked = r.json()["seq"]
     return {"asked_seq": asked,
@@ -101,9 +101,9 @@ async def outcome(asked_seq: int) -> dict[str, Any]:
 
 @mcp.tool()
 async def say(content: str) -> dict[str, Any]:
-    """Drop a thought into the stream as conscious, without waiting. Returns the recorded thought."""
+    """Drop a thought into the stream as convener, without waiting. Returns the recorded thought."""
     async with _client() as c:
-        r = await c.post("/thoughts", json={"content": content, "kind": "conscious"})
+        r = await c.post("/thoughts", json={"content": content, "kind": "convener"})
         r.raise_for_status()
         return r.json()
 

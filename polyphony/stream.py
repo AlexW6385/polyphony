@@ -35,10 +35,10 @@ K_CADENCE = "cadence:running"  # set while a cadence is running (with a TTL)
 APPEND_LOCK = 0x706F6C79  # advisory lock key that orders appends ("poly")
 PAUSED_ROW = "paused"  # app_settings row: kept in PostgreSQL so it survives a Redis wipe
 
-KINDS = {"voice", "conscious", "world", "cadence", "digest"}
-# Older names for a thought from the conscious part, and for its author.
-ALIASES = {"person": "conscious", "theme": "conscious"}
-AUTHOR_ALIASES = {"person": "conscious"}
+KINDS = {"voice", "convener", "world", "cadence", "digest", "report"}
+# Older names for a thought from the convener, and for its author.
+ALIASES = {"person": "convener", "theme": "convener", "conscious": "convener"}
+AUTHOR_ALIASES = {"person": "convener", "conscious": "convener"}
 
 
 class Stream:
@@ -120,6 +120,21 @@ class Stream:
         by_seq = {t["seq"]: t for t in map(json.loads, raw)}
         return [by_seq[k] for k in sorted(by_seq)][-self.window :]
 
+    async def until(self, seq: int) -> list[dict[str, Any]]:
+        """The window as it stood when `seq` was the newest thought, from PostgreSQL.
+
+        A vote reads the stream through this, so what is said while it runs (or after a
+        crash, before it resumes) never changes what it was based on.
+        """
+        async with self.sessions() as s:
+            rows = (await s.scalars(select(Thought).where(Thought.seq <= seq)
+                                    .order_by(desc(Thought.seq)).limit(self.window))).all()
+        return [r.to_dict() for r in reversed(rows)]
+
+    async def last_seq(self) -> int:
+        async with self.sessions() as s:
+            return int(await s.scalar(select(func.coalesce(func.max(Thought.seq), 0))))
+
     async def _refill(self) -> list[dict[str, Any]]:
         async with self.sessions() as s:
             rows = (
@@ -186,6 +201,8 @@ class Stream:
                 mood=str(decision.get("mood") or "")[:80],
                 reason=str(decision.get("reason") or ""),
                 pause_seconds=float(decision.get("pause_seconds") or 0),
+                want_vote=bool(decision.get("want_vote")),
+                ask=str(decision.get("ask") or ""),
             )
             s.add(row)
             await s.commit()
@@ -277,17 +294,6 @@ class Stream:
         async for _ in self.redis.scan_iter(match=self.redis_key(K_CADENCE) + ":*", count=100):
             return True
         return False
-
-    async def claim_cadence(self, ttl: int = 900) -> bool:
-        """Take the single cadence slot; False if a cadence (or proposal) is already under way.
-
-        The slot key matches `cadence_running()`, so voices hold back while it is held,
-        and two voices proposing at the same moment cannot start two votes.
-        """
-        return bool(await self.redis.set(f"{self.redis_key(K_CADENCE)}:slot", "1", nx=True, ex=ttl))
-
-    async def release_cadence(self) -> None:
-        await self.redis.delete(f"{self.redis_key(K_CADENCE)}:slot")
 
     async def set_cadence_running(self, cadence_id: int, on: bool, ttl: int = 900) -> None:
         """One key per running cadence; the TTL means a crash can't freeze the mind."""

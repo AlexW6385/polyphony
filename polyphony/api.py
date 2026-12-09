@@ -20,7 +20,7 @@ from . import jev, llm, prompts, runtime_config
 from .cadence import get_cadence
 from .config import Settings
 from .db import Cadence, FrameRow, LLMCall, SenseRow, VoiceRow
-from .frame import CONSCIOUS, get_frame
+from .frame import CONVENER, get_frame
 from .sense import DEFAULT_DAILY_AT, Sense, SenseSpec, check_daily_at
 from .stream import Stream
 from .voice import VoiceSpec
@@ -28,14 +28,15 @@ from .voice import VoiceSpec
 log = logging.getLogger(__name__)
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-RESERVED = {"conscious", "person", "theme", "cadence", "world", "digest", "you"}
+RESERVED = {"convener", "conscious", "person", "theme", "cadence", "world", "digest", "report",
+            "secretary", "investigator", "you"}
 HEARTBEAT_SECONDS = 15
 
 
 class ThoughtIn(BaseModel):
     content: str = Field(min_length=1)
-    author: str = CONSCIOUS
-    kind: str = "conscious"  # "person" and "theme" are accepted as older names
+    author: str = CONVENER
+    kind: str = "convener"  # "conscious", "person" and "theme" are accepted as older names
 
 
 class VoiceIn(BaseModel):
@@ -113,7 +114,7 @@ def create_app(stream: Stream, settings: Settings, lifespan=None) -> FastAPI:
 
     @app.post("/pause")
     async def post_pause():
-        """Stop everything that calls a model: voices, senses, digest, clerk and votes."""
+        """Stop everything that calls a model: voices, senses, digest, secretary and votes."""
         await stream.set_paused(True)
         for t in list(background):
             t.cancel()
@@ -188,10 +189,10 @@ def create_app(stream: Stream, settings: Settings, lifespan=None) -> FastAPI:
 
     @app.post("/thoughts")
     async def post_thought(t: ThoughtIn):
-        kind = "conscious" if t.kind in ("person", "theme") else t.kind
-        if kind not in ("conscious", "world"):
-            raise HTTPException(422, "kind must be 'conscious' or 'world'")
-        author = CONSCIOUS if kind == "conscious" else (t.author or "world")
+        kind = "convener" if t.kind in ("conscious", "person", "theme") else t.kind
+        if kind not in ("convener", "world"):
+            raise HTTPException(422, "kind must be 'convener' or 'world'")
+        author = CONVENER if kind == "convener" else (t.author or "world")
         return await stream.append(author, kind, t.content.strip())
 
     @app.get("/thoughts")
@@ -240,6 +241,15 @@ def create_app(stream: Stream, settings: Settings, lifespan=None) -> FastAPI:
         return await stream.listens(limit=limit)
 
     # ------------------------------------------------------------------ cadence
+
+    @app.get("/investigations")
+    async def investigations(limit: int = 50):
+        """Tasks voices handed the investigator, newest first, with their status."""
+        from .db import Investigation
+        async with stream.sessions() as s:
+            rows = (await s.scalars(select(Investigation).order_by(Investigation.id.desc())
+                                    .limit(max(1, min(limit, 500))))).all()
+        return [r.to_dict() for r in rows]
 
     @app.get("/cadences/running")
     async def running_cadences():

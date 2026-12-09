@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import BaseModel, PrivateAttr
+from pydantic import AliasChoices, BaseModel, Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,8 +29,10 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     namespace: str = "polyphony"  # prefix of every Redis key; isolates eval runs
 
-    # The key, voices and senses the database is seeded from on first start.
-    mind_dir: Path = ROOT / "mind"
+    # The room the database is seeded from: its frame (every start), voices and senses (first
+    # start). rooms/team is a group's meeting room; rooms/mind the voices of one person.
+    room_dir: Path = Field(ROOT / "rooms" / "team",
+                           validation_alias=AliasChoices("room_dir", "mind_dir"))
 
     # listen: hot path, every new thought for every voice, and the cadence rounds.
     listen_provider: str = "anthropic"
@@ -48,6 +50,13 @@ class Settings(BaseSettings):
     sense_model: str = ""
     sense_base_url: str = ""
     sense_api_key: str = ""
+
+    # Votes the secretary keeps open at once; each runs alongside the discussion.
+    max_open_votes: int = 3
+    # Share of voices whose latest listen asks for a vote that makes the secretary look now.
+    motion_share: float = 2 / 3
+    # Investigator tasks run at once.
+    investigator_parallel: int = 2
 
     # Digest: quiet this long (no new thought, nobody forming) -> write a digest.
     digest_idle_seconds: float = 90.0
@@ -80,7 +89,7 @@ class Settings(BaseSettings):
     memory_min_similarity: float = 0.5  # cosine similarity below this is not a memory
 
     # Decisions: "llm" (the listen model, as before) or "jev" (TypeSafe's decision model) for
-    # the calls that are pure decisions: listen, the cadence rounds, and whether the clerk
+    # the calls that are pure decisions: listen, the cadence rounds, and whether the secretary
     # calls a vote. Jev returns typed answers with probabilities, no text.
     decider: str = "llm"
     jev_api_key: str = ""  # or TYPESAFE_API_KEY
@@ -88,7 +97,7 @@ class Settings(BaseSettings):
     jev_base_url: str = "https://api.typesafe.ai"
     jev_speak_threshold: float = 0.5  # p(speak) at or above this -> the voice speaks
     jev_support_threshold: float = 0.5  # p(supports option) at or above this -> supports it
-    jev_clerk_threshold: float = 0.5  # p(a vote is due) at or above this -> the clerk drafts one
+    jev_secretary_threshold: float = 0.5  # p(a vote is due) at or above this -> the secretary drafts one
 
     # Voices start listening at random within (this x number of voices) seconds of a new
     # thought, so later ones see what the first ones decided. 10 voices -> within 5 s.
@@ -103,7 +112,8 @@ class Settings(BaseSettings):
     # Background components (tests and the simulator switch some off).
     run_senses: bool = True
     run_digest: bool = True
-    run_clerk: bool = True
+    run_secretary: bool = True
+    run_investigator: bool = True
     run_memory: bool = True
     speak_web_search: bool = True  # voices may search the web once when they speak (Anthropic)
 
@@ -113,15 +123,15 @@ class Settings(BaseSettings):
 
     @property
     def voices_dir(self) -> Path:
-        return self.mind_dir / "voices"
+        return self.room_dir / "voices"
 
     @property
     def senses_file(self) -> Path:
-        return self.mind_dir / "senses.yaml"
+        return self.room_dir / "senses.yaml"
 
     @property
     def frame_file(self) -> Path:
-        return self.mind_dir / "frame.md"
+        return self.room_dir / "frame.md"
 
     # ------------------------------------------------------------------ tiers
 
