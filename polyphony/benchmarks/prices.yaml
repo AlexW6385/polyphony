@@ -1,0 +1,11 @@
+# $ per million tokens, keyed by the exact model name in llm_calls.model.
+# Fill in current list prices before running `scripts/bench.py cost`;
+# while a model's prices are empty, the cost column is left out.
+claude-haiku-5-5:
+  input:
+  cached_input:
+  output:
+claude-sonnet-5-5:
+  input:
+  cached_input:
+  output:

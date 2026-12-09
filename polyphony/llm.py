@@ -34,6 +34,13 @@ log = logging.getLogger(__name__)
 # other provider gets plain text (their caches match prefixes on their own).
 CHUNK = "\x1e"
 CACHE_BREAK = "\n\x1d\n"
+# Off only to measure what prompt caching saves (scripts/bench.py cost).
+PROMPT_CACHE = True
+
+
+def set_prompt_cache(enabled: bool) -> None:
+    global PROMPT_CACHE
+    PROMPT_CACHE = enabled
 
 
 def plain(user: str) -> str:
@@ -46,7 +53,7 @@ def anthropic_content(user: str) -> str | list[dict[str, Any]]:
     Cache hits are looked up at earlier block boundaries too, so when a thought is
     appended the previous prefix (up to its last thought) is still read from the cache.
     """
-    if CACHE_BREAK not in user:
+    if CACHE_BREAK not in user or not PROMPT_CACHE:
         return plain(user)
     shared, tail = user.split(CACHE_BREAK, 1)
     blocks: list[dict[str, Any]] = [{"type": "text", "text": c} for c in shared.split(CHUNK) if c]
@@ -218,7 +225,8 @@ class AnthropicProvider:
             kwargs["tools"] = [{"type": "web_search_20260209", "name": "web_search", "max_uses": 1}]
         resp = await create(
             model=model,
-            system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            system=[{"type": "text", "text": system,
+                     **({"cache_control": {"type": "ephemeral"}} if PROMPT_CACHE else {})}],
             messages=[{"role": "user", "content": anthropic_content(user)}],
             max_tokens=max(max_tokens, ANTHROPIC_MIN_MAX_TOKENS),
             **kwargs,

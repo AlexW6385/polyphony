@@ -1,13 +1,17 @@
 """The cadence procedure as a LangGraph workflow with a checkpointer.
 
-    standing (fan-out) -> weights -> vote (fan-out) -> tally -> record
+    prepare -> standing (one task per voice) -> weights -> vote (one task per voice)
+            -> tally -> record
 
 - Standing and vote go to Jev when `decider` is "jev" (falling back to the listen model).
-- Each node's output is checkpointed (PostgreSQL in production, memory in
-  tests), keyed by thread `cadence-<id>`. After a crash or restart,
-  `resume_unfinished()` continues every running cadence from its last
-  finished step: voices that already answered a finished round are not asked
-  again.
+- Every step is checkpointed (PostgreSQL in production, memory in tests), keyed
+  by thread `cadence-<id>`. Each voice's answer in a round is its own task, so
+  its result is saved the moment it arrives: after a crash or restart,
+  `resume_unfinished()` continues every running cadence and asks only the
+  voices that had not answered yet, not the whole round again.
+- `record` is idempotent: if the crash came after the result thought was
+  appended but before the checkpoint saw it, the resumed run finds that thought
+  and does not append a second one.
 
 LangGraph is used here because this is a fixed, multi-step, stateful
 procedure. It never coordinates the voices themselves.
@@ -18,10 +22,12 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any, TypedDict
+import operator
+from typing import Annotated, Any, TypedDict
 
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Send
 from sqlalchemy import select
 
 from . import jev, prompts
@@ -36,7 +42,7 @@ from .cadence import (
     tally,
 )
 from .config import Settings
-from .db import Cadence
+from .db import Cadence, Thought
 from .frame import get_frame
 from .stream import Stream
 from .voice import load_voice_specs
@@ -50,9 +56,10 @@ class CadenceState(TypedDict, total=False):
     options: list[str]
     called_by: str
     names: list[str]
-    proposals: dict[str, Any]
+    voice: str  # set only in the per-voice tasks
+    proposals: Annotated[dict[str, Any], operator.or_]  # merged across per-voice tasks
     weights: dict[str, float]
-    votes: dict[str, dict[str, str]]
+    votes: Annotated[dict[str, dict[str, str]], operator.or_]
     result: dict[str, Any]
     recorded: bool
 
@@ -93,82 +100,104 @@ def _config(cadence_id: int) -> dict[str, Any]:
 
 
 def build(stream: Stream, settings: Settings):
-    async def standing(state: CadenceState) -> CadenceState:
-        frame = await get_frame(stream.sessions)
+    async def spec_for(name: str):
+        for s in await load_voice_specs(stream.sessions, settings):
+            if s.name == name:
+                return s
+        return None  # removed mid-cadence: counts as no answer
+
+    async def prepare(state: CadenceState) -> CadenceState:
         specs = await load_voice_specs(stream.sessions, settings)
-        names = [s.name for s in specs]
-        q, opts = state["question"], state["options"]
+        return {"names": [s.name for s in specs]}
 
-        async def one(s):
-            if jev.enabled(settings):
-                a = await ask_jev(stream, settings, frame, s,
-                                  lambda st: jev.standing(settings, st, s.name, q, opts, names),
-                                  "standing")
-                if a is not None:
-                    return a
-            return await ask(stream, settings, frame, s, "listen",
-                             prompts.standing_system(frame, q, opts, names), "standing")
+    def fan_out(node: str):
+        def route(state: CadenceState) -> list[Send]:
+            return [Send(node, {**state, "voice": n}) for n in state["names"]]
+        return route
 
-        answers = await asyncio.gather(*[one(s) for s in specs])
-        return {"names": names, "proposals": dict(zip(names, answers))}
+    async def standing_one(state: CadenceState) -> CadenceState:
+        name, q, opts, names = state["voice"], state["question"], state["options"], state["names"]
+        s = await spec_for(name)
+        if s is None:
+            return {"proposals": {name: None}}
+        frame = await get_frame(stream.sessions)
+        if jev.enabled(settings):
+            a = await ask_jev(stream, settings, frame, s,
+                              lambda st: jev.standing(settings, st, s.name, q, opts, names),
+                              "standing")
+            if a is not None:
+                return {"proposals": {name: a}}
+        a = await ask(stream, settings, frame, s, "listen",
+                      prompts.standing_system(frame, q, opts, names), "standing")
+        return {"proposals": {name: a}}
 
     async def weights(state: CadenceState) -> CadenceState:
-        w = average_weights(state["names"], list(state["proposals"].values()))
+        proposals = [state["proposals"].get(n) for n in state["names"]]
+        w = average_weights(state["names"], proposals)
         await set_fields(stream, state["cadence_id"],
                          weights={"final": w, "proposals": state["proposals"]})
         return {"weights": w}
 
-    async def vote(state: CadenceState) -> CadenceState:
+    async def vote_one(state: CadenceState) -> CadenceState:
+        name, q, opts, w = state["voice"], state["question"], state["options"], state["weights"]
+        s = await spec_for(name)
+        if s is None:  # a voice removed mid-cadence does not count
+            return {"votes": {name: _normalize_vote(None, opts)}}
         frame = await get_frame(stream.sessions)
-        specs = [s for s in await load_voice_specs(stream.sessions, settings)
-                 if s.name in state["names"]]
-        q, opts, w = state["question"], state["options"], state["weights"]
-
-        async def one(s):
-            if jev.enabled(settings):
-                a = await ask_jev(stream, settings, frame, s,
-                                  lambda st: jev.vote(settings, st, s.name, q, opts, w), "vote")
-                if a is not None:
-                    return a
-            return await ask(stream, settings, frame, s, "listen",
-                             prompts.vote_system(frame, q, opts, w), "vote",
-                             schema=prompts.VOTE_SCHEMA)
-
-        answers = await asyncio.gather(*[one(s) for s in specs])
-        votes = {s.name: _normalize_vote(a, state["options"]) for s, a in zip(specs, answers)}
-        for n in state["names"]:  # a voice removed mid-cadence does not count
-            votes.setdefault(n, _normalize_vote(None, state["options"]))
-        return {"votes": votes}
+        a = None
+        if jev.enabled(settings):
+            a = await ask_jev(stream, settings, frame, s,
+                              lambda st: jev.vote(settings, st, s.name, q, opts, w), "vote")
+        if a is None:
+            a = await ask(stream, settings, frame, s, "listen",
+                          prompts.vote_system(frame, q, opts, w), "vote",
+                          schema=prompts.VOTE_SCHEMA)
+        return {"votes": {name: _normalize_vote(a, opts)}}
 
     async def count(state: CadenceState) -> CadenceState:
-        result = tally(state["weights"], state["votes"], state["options"])
-        await set_fields(stream, state["cadence_id"], votes=state["votes"], result=result)
-        return {"result": result}
+        votes = {n: state["votes"].get(n, _normalize_vote(None, state["options"]))
+                 for n in state["names"]}
+        result = tally(state["weights"], votes, state["options"])
+        await set_fields(stream, state["cadence_id"], votes=votes, result=result)
+        return {"votes": votes, "result": result}
 
     async def record(state: CadenceState) -> CadenceState:
         cid = state["cadence_id"]
-        await set_fields(stream, cid, status="resolved", resolved_at=datetime.now(timezone.utc))
         await stream.set_cadence_running(cid, False)
-        content = summarize(state["question"], state["options"], state["weights"],
-                            state["votes"], state["result"])
-        meta = {"cadence_id": cid, "question": state["question"], "options": state["options"],
-                "called_by": state["called_by"], "weights": state["weights"],
-                "votes": state["votes"], "result": state["result"]}
-        # Appended after the running flag is cleared, so this thought wakes the voices.
-        await stream.append("cadence", "cadence", content, meta=meta)
+        # Append first, mark resolved last: a crash in between leaves the cadence
+        # "running", so the restart resumes it and finds the thought already there.
+        if not await _recorded(stream, cid):
+            content = summarize(state["question"], state["options"], state["weights"],
+                                state["votes"], state["result"])
+            meta = {"cadence_id": cid, "question": state["question"], "options": state["options"],
+                    "called_by": state["called_by"], "weights": state["weights"],
+                    "votes": state["votes"], "result": state["result"]}
+            # Appended after the running flag is cleared, so this thought wakes the voices.
+            await stream.append("cadence", "cadence", content, meta=meta)
+        await set_fields(stream, cid, status="resolved", resolved_at=datetime.now(timezone.utc))
         return {"recorded": True}
 
     g = StateGraph(CadenceState)
-    for name, fn in [("standing", standing), ("weights", weights), ("vote", vote),
-                     ("tally", count), ("record", record)]:
+    for name, fn in [("prepare", prepare), ("standing", standing_one), ("weights", weights),
+                     ("vote", vote_one), ("tally", count), ("record", record)]:
         g.add_node(name, fn)
-    g.add_edge(START, "standing")
+    g.add_edge(START, "prepare")
+    g.add_conditional_edges("prepare", fan_out("standing"), ["standing"])
     g.add_edge("standing", "weights")
-    g.add_edge("weights", "vote")
+    g.add_conditional_edges("weights", fan_out("vote"), ["vote"])
     g.add_edge("vote", "tally")
     g.add_edge("tally", "record")
     g.add_edge("record", END)
     return g.compile(checkpointer=_checkpointer)
+
+
+async def _recorded(stream: Stream, cadence_id: int) -> bool:
+    async with stream.sessions() as s:
+        found = await s.scalar(
+            select(Thought.seq).where(Thought.kind == "cadence",
+                                      Thought.meta["cadence_id"].as_integer() == cadence_id)
+            .limit(1))
+    return found is not None
 
 
 async def _empty(stream: Stream, settings: Settings, cadence_id: int) -> bool:
@@ -201,7 +230,16 @@ async def resume(stream: Stream, settings: Settings, cadence_id: int) -> None:
     """Continue a cadence from its last checkpoint, after a crash or restart."""
     graph = build(stream, settings)
     snap = await graph.aget_state(_config(cadence_id))
-    if not snap or not snap.next:
+    if not snap or not snap.values:
+        # Crashed after the cadence row was created but before the first
+        # checkpoint: nothing to resume from, so run it from the start.
+        async with stream.sessions() as s:
+            row = await s.get(Cadence, cadence_id)
+        if row is None or row.status != "running":
+            return
+        await start(stream, settings, cadence_id, row.resolution, row.options, row.proposed_by)
+        return
+    if not snap.next:
         return
     await set_fields(stream, cadence_id, status="running")
     await stream.set_cadence_running(cadence_id, True)

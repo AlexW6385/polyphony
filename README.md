@@ -14,7 +14,7 @@ What a voice is lives in a sentence or two of text; what the whole mind is lives
 text, the *frame*. There is no topic object, no turn order, no loop cap. A voice that listens and
 chooses not to speak stays quiet; when every voice does, the stream is quiet.
 
-Design: [`docs/DESIGN.md`](docs/DESIGN.md).
+Design: [`docs/DESIGN.md`](docs/DESIGN.md). Measured properties and how to rerun them: [`docs/MEASUREMENTS.md`](docs/MEASUREMENTS.md).
 
 ## Run it
 

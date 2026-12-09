@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import redis.asyncio as aioredis
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, insert, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .db import AppSetting, Listen, Thought
@@ -32,6 +32,7 @@ K_MEMORY = "memory:"  # + tail seq of the shown window -> cached memory recall J
 K_LISTEN = "listen:"  # + voice name -> latest listen JSON
 K_CONTROL = "control"  # pub/sub; {"voices"|"senses"|"frame": "changed"}
 K_CADENCE = "cadence:running"  # set while a cadence is running (with a TTL)
+APPEND_LOCK = 0x706F6C79  # advisory lock key that orders appends ("poly")
 PAUSED_ROW = "paused"  # app_settings row: kept in PostgreSQL so it survives a Redis wipe
 
 KINDS = {"voice", "conscious", "world", "cadence", "digest"}
@@ -42,8 +43,9 @@ AUTHOR_ALIASES = {"person": "conscious"}
 
 class Stream:
     def __init__(self, sessions: async_sessionmaker, redis: aioredis.Redis, window: int = 40,
-                 namespace: str = "polyphony"):
+                 namespace: str = "polyphony", ordered: bool = True):
         self.sessions = sessions
+        self.ordered = ordered  # False only to measure the old behaviour
         self.redis = redis
         self.window = window
         self.namespace = namespace
@@ -66,21 +68,49 @@ class Stream:
         author = AUTHOR_ALIASES.get(author, author)
         if kind not in KINDS:
             raise ValueError(f"unknown kind {kind!r}")
+        if not self.ordered:
+            thought = await self._insert_unordered(author, kind, content, mood, meta)
+            await self._publish(thought)
+            return thought
+        # Ordered append. A sequence alone is not enough: with concurrent writers,
+        # seq 6 can commit (and reach Redis) before seq 5, so a voice reading the
+        # window in between sees 6 without 5, and 5 later appears "in the past".
+        # One session-level advisory lock spans assign-seq, commit and the Redis
+        # push, so commit order == seq order == visibility order. Appends are a few
+        # per second at most; serializing them costs nothing that matters.
+        engine = self.sessions.kw["bind"]
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": APPEND_LOCK})
+            try:  # session-level lock: it outlives the insert's commit
+                row = (await conn.execute(
+                    insert(Thought).values(author=author, kind=kind, content=content,
+                                           mood=mood, meta=meta)
+                    .returning(*Thought.__table__.columns))).mappings().one()
+                await conn.commit()
+                thought = Thought(**row).to_dict()
+                await self._publish(thought)
+            finally:
+                await conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": APPEND_LOCK})
+                await conn.commit()
+        return thought
+
+    async def _insert_unordered(self, author, kind, content, mood, meta) -> dict[str, Any]:
+        """The original append: the sequence assigns `seq`, nothing orders commits."""
         async with self.sessions() as s:
             t = Thought(author=author, kind=kind, content=content, mood=mood, meta=meta)
             s.add(t)
             await s.commit()
             await s.refresh(t)
-            thought = t.to_dict()
+            return t.to_dict()
+
+    async def _publish(self, thought: dict[str, Any]) -> None:
         payload = json.dumps(thought)
-        # A sorted set scored by seq: if two voices commit 5 and 6 but push 6
-        # first, trimming still drops the oldest *seq*, not the earliest push.
+        # A sorted set scored by seq, so trimming drops the oldest *seq*.
         async with self.redis.pipeline(transaction=False) as p:
             p.zadd(self.redis_key(K_RECENT), {payload: thought["seq"]})
             p.zremrangebyrank(self.redis_key(K_RECENT), 0, -self.window - 1)
             p.publish(self.redis_key(K_THOUGHTS), payload)
             await p.execute()
-        return thought
 
     async def recent(self) -> list[dict[str, Any]]:
         """The recent window, ordered by `seq` (pushes can land out of order)."""
